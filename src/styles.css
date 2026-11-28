@@ -150,22 +150,84 @@ button:focus-visible, a:focus-visible, ion-button:focus-visible { outline: 2px s
 .resource-error { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 40vh; overflow: auto; font-size: 15px; line-height: 1.6; background: #101518; padding: 16px; }
 .resource-failed h1, .resource-failed .resource-error { color: #ffb7aa; }
 
-/* 相机页：Windows 显示端只呈现画面，平板只呈现控制层。 */
-.camera-page { position: absolute; inset: 0; background: #000; overflow: hidden; }
+/* 相机画布基底；Windows 只显示画面，iOS 在画布上叠加独立 HUD。 */
+.camera-page { position: absolute; inset: 0; overflow: hidden; background: #000; }
 .camera-view { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; background: #000; }
-.camera-canvas { width: 100%; height: 100%; object-fit: contain; display: block; }
+.camera-canvas { display: block; width: 100%; height: 100%; object-fit: contain; }
 .camera-waiting { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; padding: 24px; color: #cbd4d2; background: radial-gradient(circle at 50% 45%, #222a2e, #000 70%); text-align: center; pointer-events: none; }
-.camera-waiting ion-icon { font-size: 44px; color: #79d8c2; opacity: .8; }
+.camera-waiting ion-icon { color: #79d8c2; font-size: 44px; opacity: .8; }
 .camera-waiting strong { font-size: 18px; font-weight: 620; }
-.camera-waiting span { font-size: 14px; color: #9eaaa7; }
-.camera-waiting small { max-width: 520px; font-size: 12px; line-height: 1.5; color: #87918e; }
+.camera-waiting span { color: #9eaaa7; font-size: 14px; }
+.camera-waiting small { max-width: 520px; color: #87918e; font-size: 12px; line-height: 1.5; }
 .camera-error { color: #efb2a7 !important; }
-.camera-controls { position: absolute; z-index: 10; bottom: calc(16px + env(safe-area-inset-bottom, 0px)); left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 4px; max-width: calc(100% - 32px - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px)); padding: 6px 8px; border: 1px solid #ffffff26; border-radius: 999px; background: #22272bd9; -webkit-backdrop-filter: blur(20px) saturate(140%); backdrop-filter: blur(20px) saturate(140%); box-shadow: 0 8px 28px #0007; }
-.camera-controls ion-button { flex-shrink: 0; margin: 0; min-height: 44px; --color: #f2f4f3; --border-radius: 999px; --background: transparent; --background-activated: #ffffff24; }
-.camera-controls .camera-back { --color: #dfe5e3; }
-.camera-title { padding-inline: 8px; font-size: 15px; white-space: nowrap; }
-.camera-control-group { display: flex; align-items: center; border-left: 1px solid #ffffff26; padding-left: 2px; }
+
+/* iOS 相机控制台：仪表 HUD，和 Windows 的纯视频画面分开。 */
+.camera-page.camera-controller { background: radial-gradient(ellipse at 50% 28%, #182326 0, #090d0f 52%, #050708 100%); }
+.camera-controller .camera-view { background: transparent; }
+.camera-controller .camera-canvas { opacity: .12; }
+.camera-controller .camera-waiting { inset: 78px 12px 230px; border: 1px solid #9fd7ca12; border-radius: 22px; background: radial-gradient(ellipse at 50% 48%, #17302d35, #060a0c2b 72%); }
+.camera-controller .camera-waiting ion-icon { color: #7be0c6; filter: drop-shadow(0 0 14px #45c9aa66); }
+.camera-hud-top { position: absolute; z-index: 12; top: calc(12px + env(safe-area-inset-top, 0px)); left: calc(16px + env(safe-area-inset-left, 0px)); right: calc(16px + env(safe-area-inset-right, 0px)); display: grid; grid-template-columns: 48px 1fr auto; align-items: center; gap: 14px; min-height: 52px; }
+.camera-hud-back { width: 46px; height: 46px; margin: 0; --color: #c5d8d3; --background: #b9fff20b; --background-activated: #79d8c229; --border-radius: 14px; border: 1px solid #a9fff21c; }
+.camera-hud-back ion-icon { font-size: 21px; }
+.camera-hud-brand { display: flex; align-items: center; gap: 11px; min-width: 0; }
+.camera-hud-led, .camera-hud-link > span, .camera-hud-heading > span i, .camera-hud-footer > span:last-child i { flex: none; width: 7px; height: 7px; border-radius: 50%; background: #6c7775; }
+.camera-hud-led.is-ready, .camera-hud-link.is-ready > span, .camera-hud-footer > span:last-child i { background: #72e3c5; box-shadow: 0 0 10px #72e3c588; }
+.camera-hud-brand-copy { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.camera-hud-brand-copy small { color: #7b9690; font-size: 9px; letter-spacing: .19em; white-space: nowrap; }
+.camera-hud-brand-copy strong { color: #e1eeea; font-size: 15px; font-weight: 620; letter-spacing: .06em; }
+.camera-hud-link { display: inline-flex; align-items: center; gap: 7px; padding: 8px 11px; border: 1px solid #ffffff17; border-radius: 999px; color: #9aa9a5; background: #ffffff06; font-size: 11px; white-space: nowrap; }
+.camera-hud-link.is-ready { color: #a6e8d6; border-color: #72e3c52c; background: #72e3c50c; }
+.camera-hud-link.is-error { color: #f3a89b; border-color: #f3a89b38; }
+.camera-hud-link.is-error > span { background: #f08c7d; box-shadow: 0 0 8px #f08c7d77; }
+.camera-hud-dock { position: absolute; z-index: 12; left: 50%; bottom: calc(12px + env(safe-area-inset-bottom, 0px)); transform: translateX(-50%); width: min(740px, calc(100% - 32px - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px))); padding: 14px 16px 11px; border: 1px solid #b8e9de26; border-radius: 20px; color: #e4eeeb; background: linear-gradient(145deg, #182326ed, #0e1416f2 58%, #11191bef); box-shadow: 0 18px 50px #0009, inset 0 1px #ffffff0b; -webkit-backdrop-filter: blur(24px) saturate(125%); backdrop-filter: blur(24px) saturate(125%); }
+.camera-hud-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 1px 2px 12px; border-bottom: 1px solid #ffffff14; }
+.camera-hud-heading > span { display: inline-flex; align-items: center; gap: 8px; color: #83cbb7; font-size: 9px; font-weight: 700; letter-spacing: .2em; }
+.camera-hud-heading > span i { width: 5px; height: 5px; background: #72e3c5; box-shadow: 0 0 8px #72e3c5aa; }
+.camera-hud-heading > b { overflow: hidden; color: #8fa09b; font-size: 11px; font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
+.camera-hud-controls { display: grid; grid-template-columns: 1fr 1fr; }
+.camera-hud-module { min-width: 0; padding: 13px 12px 12px; }
+.camera-hud-module + .camera-hud-module { border-left: 1px solid #ffffff16; }
+.camera-hud-module-title { display: flex; align-items: center; gap: 9px; margin-bottom: 10px; color: #d6e4df; font-size: 12px; font-weight: 600; }
+.camera-hud-module-title > ion-icon { color: #79d8c2; font-size: 19px; }
+.camera-hud-module-title > span { display: flex; align-items: baseline; gap: 7px; }
+.camera-hud-module-title small { color: #6d8580; font-size: 8px; font-weight: 600; letter-spacing: .17em; }
+.camera-hud-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.camera-hud-key { display: flex; align-items: center; justify-content: center; gap: 8px; min-height: 48px; padding: 0 12px; border: 1px solid #c2e9df20; border-radius: 12px; color: #d7e3df; background: linear-gradient(180deg, #ffffff0b, #ffffff04); box-shadow: inset 0 1px #ffffff08, 0 4px 12px #0002; font: inherit; font-size: 13px; font-weight: 570; -webkit-tap-highlight-color: transparent; touch-action: manipulation; transition: border-color .15s ease, background .15s ease, transform .15s ease, color .15s ease; }
+.camera-hud-key ion-icon { color: #84d9c3; font-size: 18px; }
+.camera-hud-key:active:not(:disabled), .camera-hud-key.is-active { transform: translateY(1px); border-color: #79d8c278; color: #c6ffed; background: linear-gradient(180deg, #55c6a52c, #55c6a512); }
+.camera-hud-key:disabled { opacity: .38; }
+.camera-hud-key:focus-visible, .camera-hud-back:focus-visible { outline: 2px solid #79d8c2; outline-offset: 2px; }
+.camera-hud-footer { display: flex; align-items: center; justify-content: space-between; padding: 9px 2px 0; border-top: 1px solid #ffffff12; color: #617570; font-size: 8px; letter-spacing: .16em; }
+.camera-hud-footer > span:last-child { display: inline-flex; align-items: center; gap: 6px; color: #8aa39c; }
+.camera-hud-footer > span:last-child i { width: 5px; height: 5px; }
+.camera-hud-error { margin: 8px 2px 0; color: #f0a99c; font-size: 11px; line-height: 1.45; }
 .camera-entry { position: absolute; z-index: 110; left: calc(16px + env(safe-area-inset-left, 0px)); bottom: calc(16px + env(safe-area-inset-bottom, 0px)); width: 88px; margin: 0; min-height: 44px; --background: #22272bd9; --background-activated: #3c4548; --color: #f2f4f3; --border-radius: 999px; --box-shadow: 0 4px 16px #0005; }
 .has-tablet-camera .floating-controls { max-width: calc(100% - 240px - 2 * env(safe-area-inset-left, 0px) - 2 * env(safe-area-inset-right, 0px)); }
 .display-content .camera-page { position: fixed; inset: 0; width: 100vw; height: 100dvh; }
 .camera-test-badge { position: absolute; z-index: 5; left: 16px; bottom: 16px; padding: 6px 10px; border: 1px solid #ffffff26; border-radius: 999px; color: #cbd4d2; background: #14191bc9; font-size: 12px; pointer-events: none; }
+
+@media (max-width: 560px) {
+  .camera-hud-top { left: 12px; right: 12px; gap: 9px; }
+  .camera-hud-dock { width: calc(100% - 20px - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px)); padding-inline: 10px; }
+  .camera-hud-module { padding-inline: 7px; }
+  .camera-hud-key { gap: 5px; padding-inline: 7px; font-size: 12px; }
+  .camera-controller .camera-waiting { inset-inline: 8px; }
+}
+@media (min-width: 700px) and (max-height: 950px) and (orientation: landscape) {
+  .camera-hud-top { top: calc(18px + env(safe-area-inset-top, 0px)); left: calc(24px + env(safe-area-inset-left, 0px)); right: calc(24px + env(safe-area-inset-right, 0px)); }
+  .camera-hud-dock { width: min(900px, calc(100% - 64px - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px))); bottom: calc(20px + env(safe-area-inset-bottom, 0px)); padding: 16px 20px 12px; }
+  .camera-hud-module { padding: 15px 18px 14px; }
+  .camera-hud-key { min-height: 54px; }
+  .camera-controller .camera-waiting { inset: 82px 24px 245px; }
+}
+@media (max-height: 500px) and (orientation: landscape) {
+  .camera-hud-top { top: calc(6px + env(safe-area-inset-top, 0px)); min-height: 42px; }
+  .camera-hud-back { width: 40px; height: 40px; }
+  .camera-hud-dock { bottom: calc(7px + env(safe-area-inset-bottom, 0px)); padding: 9px 12px 7px; }
+  .camera-hud-heading { padding-bottom: 7px; }
+  .camera-hud-module { padding-block: 8px; }
+  .camera-hud-key { min-height: 40px; }
+  .camera-hud-footer { padding-top: 6px; }
+  .camera-controller .camera-waiting { inset-block: 58px 190px; }
+}

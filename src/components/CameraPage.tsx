@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { IonButton, IonIcon } from '@ionic/react';
-import { arrowBackOutline, cameraOutline } from 'ionicons/icons';
+import { addOutline, arrowBackOutline, cameraOutline, contractOutline, locateOutline, removeOutline, scanOutline, expandOutline } from 'ionicons/icons';
 import { invoke, isTauri } from '@tauri-apps/api/core';
 import { createCameraRenderer, type CameraRenderer } from './cameraRenderer';
 
@@ -80,18 +80,48 @@ export function CameraPage({ controller, host, onBack, disabled = false }: Props
   };
 
   const controls = controller ? <>
-    <IonButton fill="clear" className="camera-back" disabled={disabled} onClick={onBack}>
-      <IonIcon slot="start" icon={arrowBackOutline} />返回
-    </IonButton>
-    <span className="camera-title">拍照</span>
-    <div className="camera-control-group" role="group" aria-label="相机聚焦">
-      <IonButton fill="clear" disabled={disabled || !host || busy === 'near'} onClick={() => void control('near')}>近焦</IonButton>
-      <IonButton fill="clear" disabled={disabled || !host || busy === 'far'} onClick={() => void control('far')}>远焦</IonButton>
-    </div>
-    <div className="camera-control-group" role="group" aria-label="相机变倍">
-      <IonButton fill="clear" disabled={disabled || !host || busy === 'out'} onClick={() => void control('out')}>缩小</IonButton>
-      <IonButton fill="clear" disabled={disabled || !host || busy === 'in'} onClick={() => void control('in')}>放大</IonButton>
-    </div>
+    <header className="camera-hud-top">
+      <IonButton fill="clear" className="camera-hud-back" aria-label="返回主页" disabled={disabled} onClick={onBack}>
+        <IonIcon slot="icon-only" icon={arrowBackOutline} />
+      </IonButton>
+      <div className="camera-hud-brand" aria-label="GB28181 镜头控制台">
+        <span className={`camera-hud-led${host ? ' is-ready' : ''}`} />
+        <span className="camera-hud-brand-copy"><small>GB / T 28181 · OPTICS</small><strong>镜头控制台</strong></span>
+      </div>
+      <div className={`camera-hud-link${error ? ' is-error' : host ? ' is-ready' : ''}`}><span />{error ? '异常' : host ? '平台地址已设' : '未配置大屏'}</div>
+    </header>
+    <section className="camera-hud-dock" role="region" aria-label="相机操作面板">
+      <div className="camera-hud-heading">
+        <span><i />LENS CONTROL</span>
+        <b role="status" aria-live="polite">{busy ? `${labels[busy]}控制中` : status}</b>
+      </div>
+      <div className="camera-hud-controls">
+        <div className="camera-hud-module" role="group" aria-label="相机聚焦">
+          <div className="camera-hud-module-title"><IonIcon icon={locateOutline} /><span>焦点调节<small>FOCUS</small></span></div>
+          <div className="camera-hud-pair">
+            <button type="button" className={`camera-hud-key${busy === 'far' ? ' is-active' : ''}`} aria-label="远焦" disabled={disabled || !host || !!busy} onClick={() => void control('far')}>
+              <IonIcon icon={removeOutline} /><span>远焦</span>
+            </button>
+            <button type="button" className={`camera-hud-key${busy === 'near' ? ' is-active' : ''}`} aria-label="近焦" disabled={disabled || !host || !!busy} onClick={() => void control('near')}>
+              <IonIcon icon={addOutline} /><span>近焦</span>
+            </button>
+          </div>
+        </div>
+        <div className="camera-hud-module" role="group" aria-label="相机变倍">
+          <div className="camera-hud-module-title"><IonIcon icon={scanOutline} /><span>焦距变倍<small>ZOOM</small></span></div>
+          <div className="camera-hud-pair">
+            <button type="button" className={`camera-hud-key${busy === 'out' ? ' is-active' : ''}`} aria-label="缩小" disabled={disabled || !host || !!busy} onClick={() => void control('out')}>
+              <IonIcon icon={contractOutline} /><span>缩小</span>
+            </button>
+            <button type="button" className={`camera-hud-key${busy === 'in' ? ' is-active' : ''}`} aria-label="放大" disabled={disabled || !host || !!busy} onClick={() => void control('in')}>
+              <IonIcon icon={expandOutline} /><span>放大</span>
+            </button>
+          </div>
+        </div>
+      </div>
+      <div className="camera-hud-footer"><span>PTZ COMMAND</span><span><i />{error ? '命令未确认' : busy ? 'TRANSMITTING' : 'READY'}</span></div>
+      {error && <p className="camera-hud-error" role="alert">{error}</p>}
+    </section>
   </> : null;
 
   return <div className={`camera-page${controller ? ' camera-controller' : ' camera-display'}`} data-camera-mode={controller ? 'controller' : 'display'}>
