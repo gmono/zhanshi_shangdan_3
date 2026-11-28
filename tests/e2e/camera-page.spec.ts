@@ -42,7 +42,7 @@ test('主页拍照进入相机页并同步，Windows 只显示画面没有控制
   expect(hudBounds!.x + hudBounds!.width).toBeLessThanOrEqual(viewport.width);
   await expect(page.locator('.camera-hud-module')).toHaveCount(2);
   await expect(page.locator('.camera-hud-key')).toHaveCount(4);
-  expect(await page.locator('.camera-hud-key').evaluateAll(buttons => buttons.every(button => button.tagName === 'BUTTON'))).toBeTruthy();
+  expect(await page.locator('.camera-hud-key').evaluateAll(buttons => buttons.every(button => button.tagName === 'ION-BUTTON'))).toBeTruthy();
   await page.screenshot({ path: `tmp/e2e/${test.info().project.name}-camera-hud-landscape.png` });
   await expect(display.page.locator('.camera-controls')).toHaveCount(0);
   await expect(display.page.locator('.camera-hud-top, .camera-hud-dock')).toHaveCount(0);
