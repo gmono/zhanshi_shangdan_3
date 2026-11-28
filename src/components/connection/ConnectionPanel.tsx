@@ -2,6 +2,7 @@ import { useState, type FormEvent } from 'react';
 import { IonBackButton, IonButton, IonButtons, IonContent, IonHeader, IonIcon, IonInput, IonItem, IonLabel, IonList, IonModal, IonPage, IonTitle, IonToolbar } from '@ionic/react';
 import { radioOutline } from 'ionicons/icons';
 import { invoke, isTauri } from '@tauri-apps/api/core';
+import { CameraSettings } from './CameraSettings';
 import type { Connection, DiscoveredDisplay } from '../../sync/useSync';
 
 interface Props {
@@ -52,12 +53,13 @@ export function ConnectionPanel({ value, onSave, status, displays, error, homePa
           <IonList inset className="settings-list">
             <IonItem>
               <IonInput label="Windows 地址" labelPlacement="stacked" placeholder="192.168.1.100" value={ip} onIonInput={event => setIp(event.detail.value || '')} inputmode="decimal" autocapitalize="off" autocorrect="off" />
-              <IonButton slot="end" fill="outline" onClick={discover}>搜索</IonButton>
+              <IonButton slot="end" fill="outline" type="button" onClick={discover}>搜索</IonButton>
             </IonItem>
           </IonList>
           {error && <p className="connection-error" role="alert">{error}</p>}
           <IonButton expand="block" type="submit" className="save-connection">保存连接</IonButton>
         </form>
+        <CameraSettings host={value.ip} />
         <IonModal isOpen={discovering} onDidDismiss={() => setDiscovering(false)}>
           <IonHeader><IonToolbar><IonTitle>搜索 Windows 大屏</IonTitle><IonButtons slot="end"><IonButton onClick={() => setDiscovering(false)}>关闭</IonButton></IonButtons></IonToolbar></IonHeader>
           <IonContent><IonList inset>{devices.length ? devices.map(device => <IonItem button key={device.ip} onClick={() => { setIp(device.ip); setDiscovering(false); }}><IonLabel><h2>{device.name}</h2><p>{device.ip}</p></IonLabel></IonItem>) : <IonItem><IonLabel>{isTauri() ? (searching ? '正在搜索局域网设备…' : '没有发现 Windows 大屏') : '网页调试不支持局域网搜索，请输入 IPv4 地址'}</IonLabel></IonItem>}</IonList></IonContent>

@@ -82,6 +82,18 @@ button:focus-visible, a:focus-visible, ion-button:focus-visible { outline: 2px s
 .settings-list ion-label p { margin-top: 4px; color: var(--app-muted); font-size: 13px; }
 .settings-list ion-input { --color: var(--ion-text-color); --placeholder-color: #87918e; --highlight-color-focused: var(--app-accent); min-height: 64px; font-size: 15px; }
 .save-connection { --background: var(--app-accent); --background-activated: #68bea9; --color: #13221e; --border-radius: 12px; min-height: 50px; font-weight: 620; }
+.camera-settings-section { width: min(680px, 100%); margin: 0 auto; padding: 0 18px 32px; }
+.camera-settings-section > h2 { margin: 0 0 10px; font-size: 18px; }
+.camera-settings-hint { color: var(--app-muted); font-size: 13px; line-height: 1.6; overflow-wrap: anywhere; }
+.settings-content .camera-settings-section .camera-settings-form { width: 100%; }
+.camera-settings { margin-top: 16px; }
+.camera-settings ion-item:first-child ion-label p { line-height: 1.5; }
+.camera-settings-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 12px; }
+.camera-settings-actions ion-button { margin: 0; min-height: 48px; --border-radius: 12px; }
+.save-camera { --background: var(--app-accent); --background-activated: #68bea9; --color: #13221e; }
+.camera-connection-message { margin: 12px 3px 0; color: var(--app-muted); font-size: 13px; line-height: 1.5; }
+.camera-connection-message.is-success { color: var(--app-accent); }
+.camera-connection-message.is-error { color: #efb2a7; }
 
 .display-page, .display-content { --background: #000; background: #000; }
 .display-content::part(scroll) { position: relative; overflow: hidden; }

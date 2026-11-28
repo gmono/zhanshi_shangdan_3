@@ -10,14 +10,14 @@
 
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock, RwLock};
 use std::time::Duration;
 
 use axum::{extract::State, http::StatusCode, response::IntoResponse, routing::{get, post}, Json, Router};
 use gb28181_rs::ps;
 use gb28181_rs::sip::{parse_digest_auth, SipMessage, SipMethod, SipStatusCode};
 use md5::{Digest, Md5};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, UdpSocket};
@@ -25,14 +25,16 @@ use tokio::process::Command as ProcessCommand;
 use tokio::sync::{broadcast, mpsc};
 use tower_http::cors::CorsLayer;
 
-const NONCE: &str = "exhibition-nonce-0001";
+#[path = "camera_settings.rs"]
+mod settings;
 static SERVICE: OnceLock<Arc<CameraService>> = OnceLock::new();
 const SSRC: u32 = 0x4d3d;
 
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct CameraConfig {
     pub enabled: bool,
+    pub revision: u64,
     pub sip_bind: String,
     pub local_ip: String,
     pub platform_id: String,
@@ -40,6 +42,8 @@ pub struct CameraConfig {
     pub password: String,
     pub device_id: String,
     pub channel_id: String,
+    pub camera_address: String,
+    pub camera_port: u16,
     pub width: u32,
     pub height: u32,
     pub ffmpeg: String,
@@ -50,13 +54,16 @@ impl Default for CameraConfig {
     fn default() -> Self {
         Self {
             enabled: false,
+            revision: 0,
             sip_bind: "0.0.0.0:5060".into(),
-            local_ip: "127.0.0.1".into(),
+            local_ip: String::new(),
             platform_id: "34020000002000000001".into(),
             platform_domain: "3402000000".into(),
             password: "12345678".into(),
             device_id: "34020000001320000001".into(),
             channel_id: "34020000001320000001".into(),
+            camera_address: String::new(),
+            camera_port: 5060,
             width: 1280,
             height: 720,
             ffmpeg: String::new(),
@@ -66,20 +73,22 @@ impl Default for CameraConfig {
 }
 
 impl CameraConfig {
-    fn load(root: &Path) -> Result<Option<Self>, String> {
+    fn load(root: &Path) -> Result<Self, String> {
         let path = root.join("camera.json");
         if !path.is_file() {
-            return Ok(None);
+            return Ok(Self::default());
         }
         let text = std::fs::read_to_string(&path).map_err(|error| format!("读取相机配置失败 {}：{error}", path.display()))?;
         let config: Self = serde_json::from_str(&text).map_err(|error| format!("相机配置不合法 {}：{error}", path.display()))?;
-        if !config.enabled {
-            return Ok(None);
-        }
-        if config.width == 0 || config.height == 0 || config.width % 2 != 0 || config.height % 2 != 0 {
+        config.validate_dimensions()?;
+        Ok(config)
+    }
+
+    fn validate_dimensions(&self) -> Result<(), String> {
+        if self.width == 0 || self.height == 0 || self.width % 2 != 0 || self.height % 2 != 0 {
             return Err("相机配置宽高必须是正偶数".into());
         }
-        Ok(Some(config))
+        Ok(())
     }
 
     fn ffmpeg_path(&self) -> PathBuf {
@@ -96,26 +105,42 @@ struct CameraStatus {
 }
 
 pub struct CameraService {
-    config: CameraConfig,
+    config: Arc<RwLock<CameraConfig>>,
+    root: PathBuf,
     command: mpsc::Sender<Command>,
     status: Arc<Mutex<CameraStatus>>,
     latest: Arc<Mutex<Option<Vec<u8>>>>,
+    sip: Arc<UdpSocket>,
+    settings: settings::Settings,
 }
 
 impl CameraService {
     pub fn latest_frame(&self) -> Option<Vec<u8>> {
         self.latest.lock().ok()?.clone()
     }
-    pub fn dimensions(&self) -> (u32, u32) { (self.config.width, self.config.height) }
+    pub fn dimensions(&self) -> (u32, u32) {
+        let config = self.config.read().unwrap_or_else(|p| p.into_inner());
+        (config.width, config.height)
+    }
+    fn config_snapshot(&self) -> CameraConfig {
+        self.config.read().unwrap_or_else(|p| p.into_inner()).clone()
+    }
     pub fn status(&self) -> Value {
         let status = self.status.lock().unwrap_or_else(|p| p.into_inner());
+        let config = self.config_snapshot();
         json!({
             "registered": status.registered,
             "streaming": status.streaming,
             "frames": status.frames,
             "decoded": status.decoded,
-            "width": self.config.width,
-            "height": self.config.height
+            "width": config.width,
+            "height": config.height,
+            "enabled": config.enabled,
+            "cameraAddress": config.camera_address,
+            "cameraPort": config.camera_port,
+            "deviceId": config.device_id,
+            "channelId": config.channel_id,
+            "revision": config.revision
         })
     }
 }
@@ -129,24 +154,23 @@ enum Command {
 pub fn service() -> Option<Arc<CameraService>> { SERVICE.get().cloned() }
 
 pub async fn start(root: PathBuf) -> Result<Option<Arc<CameraService>>, String> {
-    let Some(config) = CameraConfig::load(&root)? else { return Ok(None); };
-
+    let mut config = CameraConfig::load(&root)?;
     let sip = Arc::new(UdpSocket::bind(&config.sip_bind).await.map_err(|error| format!("相机 SIP 监听失败 {}：{error}", config.sip_bind))?);
-    let rtp = Arc::new(UdpSocket::bind((config.local_ip.as_str(), 0)).await.map_err(|error| format!("相机 RTP 监听失败：{error}"))?);
+    config.sip_bind = sip.local_addr().map_err(|e| e.to_string())?.to_string();
+    let rtp = Arc::new(UdpSocket::bind("0.0.0.0:0").await.map_err(|error| format!("相机 RTP 监听失败：{error}"))?);
     let listener = TcpListener::bind(&config.control_bind).await.map_err(|error| format!("相机控制端口失败 {}：{error}", config.control_bind))?;
-
-    let status = Arc::new(Mutex::new(CameraStatus::default()));
-    let latest = Arc::new(Mutex::new(None));
+    let settings = settings::Settings::new(config.revision)?;
     let (command, command_rx) = mpsc::channel(16);
     let (nals, _) = broadcast::channel(128);
-    let service = Arc::new(CameraService { config: config.clone(), command, status: status.clone(), latest: latest.clone() });
-
+    let service = Arc::new(CameraService {
+        config: Arc::new(RwLock::new(config)), root, sip, settings, command,
+        status: Arc::new(Mutex::new(CameraStatus::default())), latest: Arc::new(Mutex::new(None)),
+    });
     let _ = SERVICE.set(service.clone());
-    tokio::spawn(run_platform(config.clone(), sip, rtp, status.clone(), nals.clone(), command_rx));
+    tokio::spawn(run_platform(service.clone(), rtp, nals.clone(), command_rx));
     tokio::spawn(run_http(listener, service.clone()));
-    tokio::spawn(run_decoder(config, latest, status, nals));
-
-    println!("[camera] GB28181 平台已启动，控制端口 {}，等待摄像机注册", service.config.control_bind);
+    tokio::spawn(run_decoder(service.clone(), nals));
+    println!("[camera] GB28181 配置服务已启动；只有保存的摄像头才会进入播放");
     Ok(Some(service))
 }
 
@@ -198,24 +222,50 @@ fn invite_sdp(config: &CameraConfig, rtp_port: u16) -> String {
     )
 }
 
-fn xml_field(xml: &str, tag: &str) -> String {
-    let open = format!("<{tag}>");
-    let close = format!("</{tag}>");
-    let start = xml.find(&open).map_or(0, |position| position + open.len());
-    let end = xml[start..].find(&close).map_or(start, |offset| start + offset);
-    xml[start..end].to_string()
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct CatalogXml {
+    #[serde(rename = "CmdType")] cmd_type: String,
+    #[serde(rename = "@CmdType")] attr_cmd_type: String,
+    #[serde(rename = "SN")] sn: String,
+    #[serde(rename = "@SN")] attr_sn: String,
+    #[serde(rename = "DeviceID")] device_id: String,
+    #[serde(rename = "@DeviceID")] attr_device_id: String,
+    #[serde(rename = "DeviceList")] devices: CatalogDevices,
 }
-
-fn catalog_channels(body: &str) -> Vec<(String, String)> {
-    let mut out = Vec::new();
-    let mut rest = body;
-    while let Some(position) = rest.find("<Item>") {
-        rest = &rest[position + "<Item>".len()..];
-        let end = rest.find("</Item>").unwrap_or(rest.len());
-        let item = &rest[..end];
-        out.push((xml_field(item, "DeviceID"), xml_field(item, "Status")));
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct CatalogDevices { #[serde(rename = "Item")] items: Vec<CatalogItem> }
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct CatalogItem { #[serde(rename = "DeviceID")] id: String, #[serde(rename = "Status")] status: String }
+struct Catalog { sn: String, device_id: String, channels: Vec<(String, String)> }
+fn parse_catalog(body: &str) -> Option<Catalog> {
+    let body = body.trim();
+    // 上游与部分设备使用 GB2312 XML 声明；SIP 文本此时已解码，去掉声明再解析。
+    let body = if body.starts_with("<?xml") { body.split_once("?>")?.1.trim() } else { body };
+    if !body.starts_with("<Response") { return None; }
+    let xml: CatalogXml = quick_xml::de::from_str(body).ok()?;
+    if xml.cmd_type != "Catalog" && xml.attr_cmd_type != "Catalog" { return None; }
+    Some(Catalog {
+        sn: if xml.sn.is_empty() { xml.attr_sn } else { xml.sn },
+        device_id: if xml.device_id.is_empty() { xml.attr_device_id } else { xml.device_id },
+        channels: xml.devices.items.into_iter().map(|item| (item.id, item.status)).collect(),
+    })
+}
+fn catalog_query(device_id: &str, sn: u64) -> String {
+    format!("<Query><CmdType>Catalog</CmdType><SN>{sn}</SN><DeviceID>{device_id}</DeviceID></Query>")
+}
+async fn local_config(config: &CameraConfig, peer: SocketAddr) -> CameraConfig {
+    let mut local = config.clone();
+    if local.local_ip.is_empty() || (local.local_ip == "127.0.0.1" && !peer.ip().is_loopback()) {
+        if let Ok(route) = UdpSocket::bind("0.0.0.0:0").await {
+            if route.connect(peer).await.is_ok() {
+                if let Ok(address) = route.local_addr() { local.local_ip = address.ip().to_string(); }
+            }
+        }
     }
-    out
+    local
 }
 
 fn ptz_hex(code: u8, pan: u8, tilt: u8, zoom: u8) -> String {
@@ -244,7 +294,10 @@ async fn send_ptz(config: &CameraConfig, sip: &UdpSocket, device: SocketAddr, ch
     let _ = sip.send_to(request.as_bytes(), device).await;
 }
 
-async fn run_platform(config: CameraConfig, sip: Arc<UdpSocket>, rtp: Arc<UdpSocket>, status: Arc<Mutex<CameraStatus>>, nals: broadcast::Sender<Vec<u8>>, mut commands: mpsc::Receiver<Command>) {
+async fn run_platform(service: Arc<CameraService>, rtp: Arc<UdpSocket>, nals: broadcast::Sender<Vec<u8>>, mut commands: mpsc::Receiver<Command>) {
+    let sip = &service.sip;
+    let mut revision = service.settings.revision.subscribe();
+    let mut config = service.config_snapshot();
     let mut sip_buf = vec![0u8; 65535];
     let mut rtp_buf = vec![0u8; 65535];
     let mut ps_reassembly = Vec::new();
@@ -252,90 +305,133 @@ async fn run_platform(config: CameraConfig, sip: Arc<UdpSocket>, rtp: Arc<UdpSoc
     let mut invite_sent = false;
     let mut streaming = false;
     let mut invite_call = String::new();
-    let mut sn = 0u64;
+    let mut saved_session = false;
+    let mut catalog_sn = 1u64;
+    let mut sn = 10u64;
 
     loop {
-        let rtp_enabled = streaming;
         tokio::select! {
+            changed = revision.changed() => {
+                if changed.is_err() { break; }
+                if let Some(peer) = device {
+                    if streaming {
+                        let bye = sip_request(&config, "BYE", &config.channel_id, &invite_call, "2 BYE", "");
+                        let _ = sip.send_to(bye.as_bytes(), peer).await;
+                    }
+                }
+                config = service.config_snapshot();
+                device = service.settings.active_peer(&config);
+                saved_session = device.is_some();
+                streaming = false; invite_sent = false; ps_reassembly.clear();
+                *service.status.lock().unwrap_or_else(|p| p.into_inner()) = CameraStatus::default();
+                *service.latest.lock().unwrap_or_else(|p| p.into_inner()) = None;
+                if let Some(peer) = device {
+                    config = local_config(&config, peer).await;
+                    service.status.lock().unwrap_or_else(|p| p.into_inner()).registered = true;
+                    catalog_sn += 1;
+                    let request = sip_request(&config, "MESSAGE", &config.device_id, &format!("catalog-{catalog_sn}"), "1 MESSAGE", &catalog_query(&config.device_id, catalog_sn));
+                    let _ = sip.send_to(request.as_bytes(), peer).await;
+                }
+            }
             received = sip.recv_from(&mut sip_buf) => {
                 let Ok((length, peer)) = received else { continue; };
                 let Ok(text) = std::str::from_utf8(&sip_buf[..length]) else { continue; };
                 let Ok(message) = SipMessage::parse(text) else { continue; };
-
                 if message.method == Some(SipMethod::Register) {
-                    if let Some(auth) = message.get_header("Authorization") {
-                        let Ok(params) = parse_digest_auth(auth) else { continue; };
-                        let ha1 = md5_hex(&format!("{}:{}:{}", config.device_id, config.platform_domain, config.password));
-                        let ha2 = md5_hex(&format!("REGISTER:{}", params.uri));
-                        let expected = md5_hex(&format!("{ha1}:{}:{ha2}", params.nonce));
-                        if params.response != expected {
-                            let response = sip_response(&message, 403, "Forbidden", &[], "");
-                            let _ = sip.send_to(response.as_bytes(), peer).await;
-                            continue;
-                        }
-                        device = Some(peer);
-                        { let mut current = status.lock().unwrap_or_else(|p| p.into_inner()); current.registered = true; }
-                        let response = sip_response(&message, 200, "OK", &[], "");
-                        let _ = sip.send_to(response.as_bytes(), peer).await;
-                        if !invite_sent {
-                            let query = format!("<?xml version=\"1.0\" encoding=\"GB2312\"?>\r\n<Query><CmdType>Catalog</CmdType><SN>1</SN><DeviceID>{}</DeviceID></Query>", config.device_id);
-                            let request = sip_request(&config, "MESSAGE", &config.device_id, "catalog0001", "1 MESSAGE", &query);
-                            let _ = sip.send_to(request.as_bytes(), peer).await;
-                            println!("[camera] 摄像机已注册 {}，查询目录", peer);
-                        }
-                    } else {
-                        let challenge = format!("Digest realm=\"{}\", nonce=\"{NONCE}\", algorithm=MD5", config.platform_domain);
+                    let stored = service.config_snapshot();
+                    let authorized = service.settings.observe_registration(peer, &message, &stored);
+                    if message.get_header("Authorization").is_none() {
+                        let challenge = format!("Digest realm=\"{}\", nonce=\"{}\", algorithm=MD5", stored.platform_domain, service.settings.nonce);
                         let response = sip_response(&message, 401, "Unauthorized", &[("WWW-Authenticate", &challenge)], "");
                         let _ = sip.send_to(response.as_bytes(), peer).await;
+                    } else {
+                        // 未保存的注册只用于发现和校验，不切换播放，不改变有效配置。
+                        let response = if authorized { sip_response(&message, 200, "OK", &[], "") }
+                            else { sip_response(&message, 403, "Forbidden", &[], "") };
+                        let _ = sip.send_to(response.as_bytes(), peer).await;
+                        if authorized {
+                            let candidate = service.settings.pending(peer, &stored).unwrap_or_else(|| settings::ConnectionInput {
+                                address: peer.ip().to_string(), sip_port: peer.port(), device_id: stored.device_id.clone(),
+                                channel_id: stored.channel_id.clone(), password: stored.password.clone(),
+                            });
+                            saved_session = stored.enabled && candidate.device_id == stored.device_id
+                                && candidate.channel_id == stored.channel_id && settings::selected_address(&stored, peer);
+                            config = stored.clone();
+                            config.enabled = true;
+                            config.camera_address = candidate.address;
+                            config.camera_port = candidate.sip_port;
+                            config.device_id = candidate.device_id;
+                            config.channel_id = candidate.channel_id;
+                            config.password = candidate.password;
+                            config = local_config(&config, peer).await;
+                            device = Some(peer);
+                            if saved_session {
+                                service.status.lock().unwrap_or_else(|p| p.into_inner()).registered = true;
+                            }
+                            if !invite_sent {
+                                catalog_sn = catalog_sn.wrapping_add(1);
+                                let request = sip_request(&config, "MESSAGE", &config.device_id, &format!("catalog-{catalog_sn}"), "1 MESSAGE", &catalog_query(&config.device_id, catalog_sn));
+                                let _ = sip.send_to(request.as_bytes(), peer).await;
+                            }
+                        }
                     }
                 } else if message.method == Some(SipMethod::Message) {
                     let response = sip_response(&message, 200, "OK", &[], "");
                     let _ = sip.send_to(response.as_bytes(), peer).await;
-                    if message.body.contains("<Response CmdType=\"Catalog\"") || message.body.contains("<Response CmdType='Catalog'") {
-                        let channels = catalog_channels(&message.body);
-                        let target = channels.iter().find(|(_, state)| state == "ON").map(|(id, _)| id.clone())
-                            .unwrap_or_else(|| config.channel_id.clone());
-                        if !invite_sent {
+                    if let Some(catalog) = parse_catalog(&message.body) {
+                        service.settings.update_channels(peer, catalog.channels.clone());
+                        // 测试请求使用独立 SN，绝不能因为测试的 Catalog 而发起播放。
+                        if saved_session && config.enabled && device == Some(peer) && catalog.sn == catalog_sn.to_string()
+                            && catalog.device_id == config.device_id
+                            && catalog.channels.iter().any(|(id, state)| id == &config.channel_id && state.eq_ignore_ascii_case("ON"))
+                            && !invite_sent {
                             invite_sent = true;
-                            invite_call = format!("camera{}", std::process::id());
+                            invite_call = format!("camera-{}-{}", std::process::id(), config.revision);
                             let sdp = invite_sdp(&config, rtp.local_addr().map(|addr| addr.port()).unwrap_or(0));
-                            let request = sip_request(&config, "INVITE", &target, &invite_call, "1 INVITE", &sdp);
-                            if let Some(peer) = device { let _ = sip.send_to(request.as_bytes(), peer).await; }
-                            println!("[camera] 目录返回 {} 个通道，邀请 {}", channels.len(), target);
+                            let request = sip_request(&config, "INVITE", &config.channel_id, &invite_call, "1 INVITE", &sdp);
+                            let _ = sip.send_to(request.as_bytes(), peer).await;
                         }
                     }
-                } else if message.method.is_none() && message.status_code == Some(SipStatusCode::Ok) {
+                } else if message.method.is_none() && device == Some(peer)
+                    && message.get_header("Call-ID") == Some(invite_call.as_str()) {
                     let cseq = message.get_header("CSeq").unwrap_or_default();
-                    if cseq.contains("INVITE") && !streaming {
+                    if cseq.contains("INVITE") && message.status_code == Some(SipStatusCode::Ok) && invite_sent {
                         streaming = true;
-                        { let mut current = status.lock().unwrap_or_else(|p| p.into_inner()); current.streaming = true; }
+                        service.status.lock().unwrap_or_else(|p| p.into_inner()).streaming = true;
                         let ack = sip_request(&config, "ACK", &config.channel_id, &invite_call, "1 ACK", "");
-                        if let Some(peer) = device { let _ = sip.send_to(ack.as_bytes(), peer).await; }
-                        println!("[camera] INVITE 成功，开始接收 GB28181 视频");
+                        let _ = sip.send_to(ack.as_bytes(), peer).await;
                     }
-                } else if message.method == Some(SipMethod::Bye) {
+                } else if message.method == Some(SipMethod::Bye) && device == Some(peer)
+                    && message.get_header("Call-ID") == Some(invite_call.as_str()) {
                     let response = sip_response(&message, 200, "OK", &[], "");
                     let _ = sip.send_to(response.as_bytes(), peer).await;
-                    streaming = false;
-                    invite_sent = false;
-                    { let mut current = status.lock().unwrap_or_else(|p| p.into_inner()); current.streaming = false; }
+                    streaming = false; invite_sent = false;
+                    service.status.lock().unwrap_or_else(|p| p.into_inner()).streaming = false;
                 }
+                let _ = service.settings.events.send((peer, message));
             }
-            received = rtp.recv_from(&mut rtp_buf), if rtp_enabled => {
-                let Ok((length, _)) = received else { continue; };
+            received = rtp.recv_from(&mut rtp_buf), if streaming => {
+                let Ok((length, peer)) = received else { continue; };
+                if device.is_none_or(|selected| selected.ip() != peer.ip()) { continue; }
                 let packet = &rtp_buf[..length];
-                if packet.len() < 12 || packet[0] >> 6 != 2 || packet[1] & 0x7F != 96 {
-                    continue;
-                }
+                if packet.len() < 12 || packet[0] >> 6 != 2 || packet[1] & 0x7F != 96 { continue; }
                 let ssrc = u32::from_be_bytes([packet[8], packet[9], packet[10], packet[11]]);
                 if ssrc != SSRC { continue; }
-                let marker = packet[1] & 0x80 != 0;
-                ps_reassembly.extend_from_slice(&packet[12..]);
-                if marker {
+                let mut offset = 12 + (packet[0] as usize & 15) * 4;
+                if offset > length { continue; }
+                if packet[0] & 0x10 != 0 {
+                    if offset + 4 > length { continue; }
+                    offset += 4 + u16::from_be_bytes([packet[offset + 2], packet[offset + 3]]) as usize * 4;
+                }
+                let padding = if packet[0] & 0x20 != 0 { packet[length - 1] as usize } else { 0 };
+                if offset + padding > length { continue; }
+                if ps_reassembly.len() + length > 8 * 1024 * 1024 { ps_reassembly.clear(); }
+                ps_reassembly.extend_from_slice(&packet[offset..length - padding]);
+                if packet[1] & 0x80 != 0 {
                     if let Ok(nalus) = ps::parse_ps_to_nal_units(&ps_reassembly) {
                         for nalu in nalus { let _ = nals.send(nalu); }
-                        let mut current = status.lock().unwrap_or_else(|p| p.into_inner());
-                        current.frames = current.frames.saturating_add(1);
+                        let mut status = service.status.lock().unwrap_or_else(|p| p.into_inner());
+                        status.frames = status.frames.saturating_add(1);
                     }
                     ps_reassembly.clear();
                 }
@@ -344,7 +440,7 @@ async fn run_platform(config: CameraConfig, sip: Arc<UdpSocket>, rtp: Arc<UdpSoc
                 let Some(command) = command else { break; };
                 if let Some(peer) = device {
                     sn = sn.wrapping_add(1);
-                    send_ptz(&config, &sip, peer, &config.channel_id, command, sn).await;
+                    send_ptz(&config, sip, peer, &config.channel_id, command, sn).await;
                 }
             }
         }
@@ -355,6 +451,9 @@ async fn run_http(listener: TcpListener, service: Arc<CameraService>) {
     let app = Router::new()
         .route("/camera/status", get(status))
         .route("/camera/frame", get(frame))
+        .route("/camera/devices", get(settings::discover))
+        .route("/camera/test-connection", post(settings::test_connection))
+        .route("/camera/config", get(settings::read_config).post(settings::save_config))
         .route("/camera/focus", post(focus))
         .route("/camera/zoom", post(zoom))
         .with_state(service)
@@ -404,11 +503,18 @@ async fn zoom(State(service): State<Arc<CameraService>>, Json(body): Json<Value>
     (StatusCode::OK, Json(json!({"ok":true})))
 }
 
-async fn run_decoder(config: CameraConfig, latest: Arc<Mutex<Option<Vec<u8>>>>, status: Arc<Mutex<CameraStatus>>, nals: broadcast::Sender<Vec<u8>>) {
-    let frame_len = (config.width * config.height * 3 / 2) as usize;
+async fn run_decoder(service: Arc<CameraService>, nals: broadcast::Sender<Vec<u8>>) {
+    let mut revision = service.settings.revision.subscribe();
     loop {
-        let mut child = match ProcessCommand::new(config.ffmpeg_path())
-            .args(["-hide_banner", "-loglevel", "error", "-f", "h264", "-i", "pipe:0", "-pix_fmt", "yuv420p", "-f", "rawvideo", "pipe:1"])
+        let current = service.config_snapshot();
+        if !current.enabled {
+            tokio::time::sleep(Duration::from_millis(250)).await;
+            continue;
+        }
+        let frame_len = (current.width * current.height * 3 / 2) as usize;
+        let mut child = match ProcessCommand::new(current.ffmpeg_path())
+            .args(["-hide_banner", "-loglevel", "error", "-f", "h264", "-i", "pipe:0", "-vf", &format!("scale={}:{}", current.width, current.height), "-pix_fmt", "yuv420p", "-f", "rawvideo", "pipe:1"])
+            .kill_on_drop(true)
             .stdin(std::process::Stdio::piped())
             .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::null())
@@ -438,8 +544,8 @@ async fn run_decoder(config: CameraConfig, latest: Arc<Mutex<Option<Vec<u8>>>>, 
                 }
             }
         });
-        let frame_sink = latest.clone();
-        let frame_status = status.clone();
+        let frame_sink = service.latest.clone();
+        let frame_status = service.status.clone();
         let reading = tokio::spawn(async move {
             if let Some(output) = stdout.as_mut() {
                 let mut frame = vec![0u8; frame_len];
@@ -450,9 +556,15 @@ async fn run_decoder(config: CameraConfig, latest: Arc<Mutex<Option<Vec<u8>>>>, 
                 }
             }
         });
-        let _ = child.wait().await;
+        tokio::select! {
+            _ = child.wait() => {},
+            _ = revision.changed() => { let _ = child.kill().await; },
+        }
         writer.abort();
         reading.abort();
-        tokio::time::sleep(Duration::from_secs(1)).await;
+        let _ = writer.await;
+        let _ = reading.await;
+        *service.latest.lock().unwrap_or_else(|p| p.into_inner()) = None;
+        tokio::time::sleep(Duration::from_millis(100)).await;
     }
 }
