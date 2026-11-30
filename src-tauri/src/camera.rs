@@ -147,8 +147,10 @@ impl CameraService {
 
 #[derive(Clone, Copy, Debug)]
 enum Command {
-    Focus { near: bool },
-    Zoom { inside: bool },
+    Focus { near: bool, speed: u8 },
+    Zoom { inside: bool, speed: u8 },
+    StopFocus,
+    StopZoom,
 }
 
 pub fn service() -> Option<Arc<CameraService>> { SERVICE.get().cloned() }
@@ -276,10 +278,12 @@ fn ptz_hex(code: u8, pan: u8, tilt: u8, zoom: u8) -> String {
 
 fn ptz_command(command: Command) -> String {
     match command {
-        Command::Focus { near: true } => ptz_hex(0x40 | 0x02, 0x40, 0, 0),
-        Command::Focus { near: false } => ptz_hex(0x40 | 0x01, 0x40, 0, 0),
-        Command::Zoom { inside: true } => ptz_hex(0x10, 0, 0, 0x20),
-        Command::Zoom { inside: false } => ptz_hex(0x20, 0, 0, 0x20),
+        Command::Focus { near: true, speed } => ptz_hex(0x40 | 0x02, speed, 0, 0),
+        Command::Focus { near: false, speed } => ptz_hex(0x40 | 0x01, speed, 0, 0),
+        Command::Zoom { inside: true, speed } => ptz_hex(0x10, 0, 0, speed),
+        Command::Zoom { inside: false, speed } => ptz_hex(0x20, 0, 0, speed),
+        Command::StopFocus => ptz_hex(0x40, 0, 0, 0),
+        Command::StopZoom => ptz_hex(0, 0, 0, 0),
     }
 }
 
@@ -476,13 +480,16 @@ async fn frame(State(service): State<Arc<CameraService>>) -> impl IntoResponse {
 
 async fn focus(State(service): State<Arc<CameraService>>, Json(body): Json<Value>) -> impl IntoResponse {
     let action = body.get("action").and_then(Value::as_str).unwrap_or("");
-    if action != "near" && action != "far" {
-        return (StatusCode::BAD_REQUEST, Json(json!({"message":"action 必须是 near 或 far"})));
-    }
-    if !service.status.lock().unwrap_or_else(|p| p.into_inner()).registered {
+    let speed = body.get("speed").and_then(Value::as_u64).map(|value| value.clamp(1, 255) as u8).unwrap_or(64);
+    let command = match action {
+        "near" => Command::Focus { near: true, speed },
+        "far" => Command::Focus { near: false, speed },
+        "stop" => Command::StopFocus,
+        _ => return (StatusCode::BAD_REQUEST, Json(json!({"message":"action 必须是 near、far 或 stop"}))),
+    };
+    if action != "stop" && !service.status.lock().unwrap_or_else(|p| p.into_inner()).registered {
         return (StatusCode::SERVICE_UNAVAILABLE, Json(json!({"message":"摄像机尚未注册"})));
     }
-    let command = Command::Focus { near: action == "near" };
     if service.command.send(command).await.is_err() {
         return (StatusCode::SERVICE_UNAVAILABLE, Json(json!({"message":"相机控制通道已关闭"})));
     }
@@ -491,13 +498,17 @@ async fn focus(State(service): State<Arc<CameraService>>, Json(body): Json<Value
 
 async fn zoom(State(service): State<Arc<CameraService>>, Json(body): Json<Value>) -> impl IntoResponse {
     let action = body.get("action").and_then(Value::as_str).unwrap_or("");
-    if action != "in" && action != "out" {
-        return (StatusCode::BAD_REQUEST, Json(json!({"message":"action 必须是 in 或 out"})));
-    }
-    if !service.status.lock().unwrap_or_else(|p| p.into_inner()).registered {
+    let speed = body.get("speed").and_then(Value::as_u64).map(|value| value.clamp(1, 255) as u8).unwrap_or(64);
+    let command = match action {
+        "in" => Command::Zoom { inside: true, speed },
+        "out" => Command::Zoom { inside: false, speed },
+        "stop" => Command::StopZoom,
+        _ => return (StatusCode::BAD_REQUEST, Json(json!({"message":"action 必须是 in、out 或 stop"}))),
+    };
+    if action != "stop" && !service.status.lock().unwrap_or_else(|p| p.into_inner()).registered {
         return (StatusCode::SERVICE_UNAVAILABLE, Json(json!({"message":"摄像机尚未注册"})));
     }
-    if service.command.send(Command::Zoom { inside: action == "in" }).await.is_err() {
+    if service.command.send(command).await.is_err() {
         return (StatusCode::SERVICE_UNAVAILABLE, Json(json!({"message":"相机控制通道已关闭"})));
     }
     (StatusCode::OK, Json(json!({"ok":true})))
@@ -566,5 +577,31 @@ async fn run_decoder(service: Arc<CameraService>, nals: broadcast::Sender<Vec<u8
         let _ = reading.await;
         *service.latest.lock().unwrap_or_else(|p| p.into_inner()) = None;
         tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+}
+
+#[cfg(test)]
+mod ptz_tests {
+    use super::{ptz_command, Command};
+    use gb28181_rs::manscdp::{parse_ptz_command, PtzCommand};
+
+    #[test]
+    fn directional_ptz_speed_and_release_stop_commands_are_encoded() {
+        assert_eq!(
+            parse_ptz_command(&ptz_command(Command::Focus { near: true, speed: 200 })),
+            PtzCommand::Lens { bits: 2, focus_speed: 200, iris_speed: 0 },
+        );
+        assert_eq!(
+            parse_ptz_command(&ptz_command(Command::Zoom { inside: true, speed: 180 })),
+            PtzCommand::Move { bits: 0x10, pan_speed: 0, tilt_speed: 0, zoom_speed: 180 },
+        );
+        assert_eq!(
+            parse_ptz_command(&ptz_command(Command::StopZoom)),
+            PtzCommand::Move { bits: 0, pan_speed: 0, tilt_speed: 0, zoom_speed: 0 },
+        );
+        assert_eq!(
+            parse_ptz_command(&ptz_command(Command::StopFocus)),
+            PtzCommand::Lens { bits: 0, focus_speed: 0, iris_speed: 0 },
+        );
     }
 }
