@@ -25,4 +25,5 @@ test('Windows 安装包只使用安装目录内的组件，禁止外网补装仍
   expect(report.bundledWebviewProcessesVerified).toBe(true);
   expect(report.minimalSystemPathMediaPassed).toBe(true);
   expect(report.checkedDependencyFiles).toBeGreaterThan(10);
+  expect(report.mainExecutableRequiresExternalVCRuntime).toBe(false);
 });

@@ -31,10 +31,10 @@ FFmpeg 与 WebView2 的具体 URL、版本和 SHA-256 固定在 `scripts/windows
 1. 为该安装包配置仅阻断公网的出站防火墙规则，再安装到带中文和空格的独立目录；不影响其他程序的网络或系统防火墙全局设置。
 2. 检查安装后程序、FFmpeg、ffprobe、libvips、固定 WebView2 均存在，并继续阻断这些程序的公网出站。localhost 和局域网保留供展厅同步及相机使用。
 3. 从真实安装目录启动应用，仅给应用进程保留 Windows 系统目录 PATH，并故意设置无效的外部图片处理器路径，防止偷偷借用开发机组件。开发用的 Node/Playwright 不计入客户运行环境。
-4. 对照随包清单逐个核对文件、字节数和 SHA-256；用随包 FFmpeg 实际生成 2400×1800 JPEG，再用随包 ffprobe 读回；验证随包 libvips 能独立启动。
+4. 对照随包清单逐个核对文件、字节数和 SHA-256；用随包 FFmpeg 实际生成 2400×1800 JPEG，再用随包 ffprobe 读回；验证随包 libvips 能独立启动。另直接解析已安装主程序的 PE 导入表，拒绝外部 VC++ 运行库依赖，不能因为测试机装有 VC++ 就判通过。
 5. 通过真实 Windows 进程父子关系找到该应用的 WebView2，强制检查其可执行文件位于安装目录 `tools/webview2/`，不能因为 CI 系统有全局 WebView2 就判通过。
 6. 同时执行现有控制端、地图原图与同步回归；结束后仅移除本次验收新增的外网隔离规则。
 
-结果位于 `tmp/e2e/windows-self-contained.json`，由 `windows-native-e2e` CI 证据归档。该方法验证自包含安装与运行，不代表客户 Windows 触屏、真实 GB28181 摄像头或 iPad/实体打印机已经验收。源码中加入检查、Linux 构建成功或浏览器通过，均不能代替实际 Windows 安装包检查通过。
+结果位于 `tmp/e2e/windows-self-contained.json`，由 `windows-native-e2e` 和独立的 `windows-self-contained` CI 证据归档。该方法验证自包含安装与运行，不代表客户 Windows 触屏、真实 GB28181 摄像头或 iPad/实体打印机已经验收。源码中加入检查、Linux 构建成功或浏览器通过，均不能代替实际 Windows 安装包检查通过。
 
 新版本必须与签名 IPA 对应同一提交，完成签名验证后再执行 `pnpm artifacts:collect`。旧版本保留到替代品完成验证，不能用旧包冒充当前源码。

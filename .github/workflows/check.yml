@@ -75,6 +75,12 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw '同尺寸和跨扩展名替图回归失败' }
           $installer = (Get-ChildItem src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/*-setup.exe | Select-Object -First 1).FullName
           ./scripts/test-windows-native.ps1 -Installer $installer
+      - name: 保存 Windows 自包含验收摘要
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-self-contained
+          path: tmp/e2e/windows-self-contained.json
+          if-no-files-found: error
       - name: 保存 Windows 原生端到端测试证据
         if: always()
         uses: actions/upload-artifact@v4

@@ -5,6 +5,9 @@
     [Parameter(Mandatory=$true)][string]$ReportFile
 )
 $ErrorActionPreference = 'Stop'
+# 从 pwsh 7 启动系统 Windows PowerShell 5.1 时，不能继承 .NET Core 的模块路径。
+# 这里只使用当前 Windows 自带模块，不安装任何验收组件。
+if ($PSVersionTable.PSEdition -eq 'Desktop') { $env:PSModulePath = Join-Path $PSHOME 'Modules' }
 [Console]::OutputEncoding = New-Object Text.UTF8Encoding($false)
 $install = (Resolve-Path -LiteralPath $InstallDir).Path
 $tools = Join-Path $install 'tools'
@@ -72,8 +75,43 @@ if ($FirewallGroup) {
     }
     $internetBlocked = $true
 }
+# 直接核对安装后的 PE 导入表，不能因 CI 恰好装有 VC++ 运行库而漏报动态依赖。
+$peBytes = [IO.File]::ReadAllBytes((Join-Path $install 'tauronic.exe'))
+$peOffset = [BitConverter]::ToInt32($peBytes, 0x3c)
+$optional = $peOffset + 24
+if ([BitConverter]::ToUInt16($peBytes, $optional) -ne 0x20b) { throw '安装后的主程序不是 Windows x64 PE' }
+$sectionCount = [BitConverter]::ToUInt16($peBytes, $peOffset + 6)
+$sectionStart = $optional + [BitConverter]::ToUInt16($peBytes, $peOffset + 20)
+function Resolve-PeRva([uint32]$rva) {
+    for ($index = 0; $index -lt $sectionCount; $index++) {
+        $section = $sectionStart + $index * 40
+        $virtual = [BitConverter]::ToUInt32($peBytes, $section + 12)
+        $length = [Math]::Max([BitConverter]::ToUInt32($peBytes, $section + 8), [BitConverter]::ToUInt32($peBytes, $section + 16))
+        if ($rva -ge $virtual -and $rva - $virtual -lt $length) {
+            return [int]([BitConverter]::ToUInt32($peBytes, $section + 20) + $rva - $virtual)
+        }
+    }
+    throw '主程序 PE 导入表地址无效'
+}
+$nativeImports = @()
+$importRva = [BitConverter]::ToUInt32($peBytes, $optional + 112 + 8)
+if ($importRva -ne 0) {
+    $position = Resolve-PeRva $importRva
+    for ($index = 0; $index -lt 2000; $index++) {
+        $nameRva = [BitConverter]::ToUInt32($peBytes, $position + $index * 20 + 12)
+        if ($nameRva -eq 0) { break }
+        $start = Resolve-PeRva $nameRva
+        $end = $start
+        while ($peBytes[$end] -ne 0) { $end++ }
+        $nativeImports += [Text.Encoding]::ASCII.GetString($peBytes, $start, $end - $start)
+    }
+}
+if (@($nativeImports | Where-Object { $_ -match '^(vcruntime\d|msvcp\d|msvcr\d|concrt\d|vcomp\d|ucrtbased\.dll)' }).Count -gt 0) { throw '主程序仍直接依赖外部 VC++ 运行库' }
+$peBytes = $null
 $report = [ordered]@{
     passed = $true
+    nativeImports = @($nativeImports)
+    mainExecutableRequiresExternalVCRuntime = $false
     checkedDependencyFiles = $manifest.files.Count
     sourceVersions = $manifest.sources
     minimalSystemPathMediaPassed = $true
