@@ -27,6 +27,8 @@ use tower_http::cors::CorsLayer;
 
 #[path = "camera_settings.rs"]
 mod settings;
+#[path = "final_preview.rs"]
+mod final_preview;
 static SERVICE: OnceLock<Arc<CameraService>> = OnceLock::new();
 const SSRC: u32 = 0x4d3d;
 
@@ -91,8 +93,28 @@ impl CameraConfig {
         Ok(())
     }
 
-    fn ffmpeg_path(&self) -> PathBuf {
-        if self.ffmpeg.is_empty() { PathBuf::from("ffmpeg") } else { PathBuf::from(&self.ffmpeg) }
+    fn ffmpeg_path(&self) -> std::io::Result<PathBuf> {
+        #[cfg(target_os = "windows")]
+        {
+            // 发布版只使用安装目录内的组件，不读取 PATH 或旧配置里的外部程序路径。
+            let path = std::env::current_exe()?.with_file_name("tools").join("ffmpeg/bin/ffmpeg.exe");
+            if !path.is_file() {
+                return Err(std::io::Error::new(std::io::ErrorKind::NotFound, "安装目录缺少相机处理组件，请重新安装"));
+            }
+            Ok(path)
+        }
+        #[cfg(not(target_os = "windows"))]
+        {
+            Ok(if self.ffmpeg.is_empty() { PathBuf::from("ffmpeg") } else { PathBuf::from(&self.ffmpeg) })
+        }
+    }
+
+    fn ffmpeg_command(&self) -> std::io::Result<ProcessCommand> {
+        let mut command = ProcessCommand::new(self.ffmpeg_path()?);
+        command.kill_on_drop(true);
+        #[cfg(target_os = "windows")]
+        command.creation_flags(0x0800_0000); // CREATE_NO_WINDOW，拍照和解码不弹出控制台。
+        Ok(command)
     }
 }
 
@@ -104,19 +126,21 @@ struct CameraStatus {
     decoded: u64,
 }
 
+struct CameraFrame { bytes: Vec<u8>, width: u32, height: u32, revision: u64, decoded_at: std::time::Instant }
+
 pub struct CameraService {
     config: Arc<RwLock<CameraConfig>>,
     root: PathBuf,
     command: mpsc::Sender<Command>,
     status: Arc<Mutex<CameraStatus>>,
-    latest: Arc<Mutex<Option<Vec<u8>>>>,
+    latest: Arc<Mutex<Option<CameraFrame>>>,
     sip: Arc<UdpSocket>,
     settings: settings::Settings,
 }
 
 impl CameraService {
     pub fn latest_frame(&self) -> Option<Vec<u8>> {
-        self.latest.lock().ok()?.clone()
+        self.latest.lock().ok()?.as_ref().map(|frame| frame.bytes.clone())
     }
     pub fn dimensions(&self) -> (u32, u32) {
         let config = self.config.read().unwrap_or_else(|p| p.into_inner());
@@ -455,13 +479,15 @@ async fn run_http(listener: TcpListener, service: Arc<CameraService>) {
     let app = Router::new()
         .route("/camera/status", get(status))
         .route("/camera/frame", get(frame))
+        .route("/camera/capture", post(capture))
         .route("/camera/devices", get(settings::discover))
         .route("/camera/test-connection", post(settings::test_connection))
         .route("/camera/config", get(settings::read_config).post(settings::save_config))
         .route("/camera/focus", post(focus))
         .route("/camera/zoom", post(zoom))
         .with_state(service)
-        .layer(CorsLayer::permissive());
+        .merge(final_preview::router())
+        .layer(CorsLayer::permissive().expose_headers(tower_http::cors::Any));
     if let Err(error) = axum::serve(listener, app).await {
         eprintln!("[camera] 控制服务退出：{error}");
     }
@@ -475,6 +501,39 @@ async fn frame(State(service): State<Arc<CameraService>>) -> impl IntoResponse {
     match service.latest_frame() {
         Some(frame) => (StatusCode::OK, [("Content-Type", "application/octet-stream"), ("Cache-Control", "no-store")], frame).into_response(),
         None => (StatusCode::NOT_FOUND, "没有解码帧").into_response(),
+    }
+}
+
+// Windows 相机平台仅截取真实视频帧并返回 JPEG；图片库、云 API 和编辑合成不在此执行。
+async fn capture(State(service): State<Arc<CameraService>>) -> impl IntoResponse {
+    static CAPTURES: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1);
+    let Ok(_permit) = CAPTURES.try_acquire() else {
+        return (StatusCode::TOO_MANY_REQUESTS, Json(json!({"message":"正在拍照，请稍后"}))).into_response();
+    };
+    let config = service.config_snapshot();
+    let active = service.status();
+    if active["registered"] != true || active["streaming"] != true {
+        return (StatusCode::SERVICE_UNAVAILABLE, Json(json!({"message":"摄像头未连接"}))).into_response();
+    }
+    let source = {
+        let latest = service.latest.lock().unwrap_or_else(|error| error.into_inner());
+        latest.as_ref().filter(|frame| frame.revision == config.revision && frame.decoded_at.elapsed() < Duration::from_secs(2))
+            .map(|frame| (frame.bytes.clone(), frame.width, frame.height))
+    };
+    let Some((bytes, width, height)) = source else {
+        return (StatusCode::SERVICE_UNAVAILABLE, Json(json!({"message":"没有可拍摄的实时画面"}))).into_response();
+    };
+    let result = tokio::time::timeout(Duration::from_secs(8), async {
+        let mut child = config.ffmpeg_command()?
+            .args(["-hide_banner", "-loglevel", "error", "-f", "rawvideo", "-pixel_format", "yuv420p", "-video_size", &format!("{width}x{height}"), "-i", "pipe:0", "-vf", "scale=in_color_matrix=bt709:out_color_matrix=bt601:in_range=tv:out_range=pc", "-frames:v", "1", "-pix_fmt", "yuvj420p", "-q:v", "2", "-f", "image2pipe", "-vcodec", "mjpeg", "pipe:1"])
+            .kill_on_drop(true).stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::null()).spawn()?;
+        if let Some(mut input) = child.stdin.take() { input.write_all(&bytes).await?; }
+        child.wait_with_output().await
+    }).await;
+    match result {
+        Ok(Ok(output)) if output.status.success() && output.stdout.len() <= 4 * 1024 * 1024 && output.stdout.starts_with(&[0xff,0xd8]) && output.stdout.ends_with(&[0xff,0xd9]) =>
+            ([("content-type", "image/jpeg"), ("cache-control", "no-store")], output.stdout).into_response(),
+        _ => (StatusCode::SERVICE_UNAVAILABLE, Json(json!({"message":"相机照片生成失败，请重新拍照"}))).into_response(),
     }
 }
 
@@ -523,13 +582,13 @@ async fn run_decoder(service: Arc<CameraService>, nals: broadcast::Sender<Vec<u8
             continue;
         }
         let frame_len = (current.width * current.height * 3 / 2) as usize;
-        let mut child = match ProcessCommand::new(current.ffmpeg_path())
+        let mut child = match current.ffmpeg_command().and_then(|mut command| command
             .args(["-hide_banner", "-loglevel", "error", "-f", "h264", "-i", "pipe:0", "-vf", &format!("scale={}:{}", current.width, current.height), "-pix_fmt", "yuv420p", "-f", "rawvideo", "pipe:1"])
             .kill_on_drop(true)
             .stdin(std::process::Stdio::piped())
             .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::null())
-            .spawn()
+            .spawn())
         {
             Ok(child) => child,
             Err(error) => {
@@ -557,12 +616,14 @@ async fn run_decoder(service: Arc<CameraService>, nals: broadcast::Sender<Vec<u8
         });
         let frame_sink = service.latest.clone();
         let frame_status = service.status.clone();
+        let decoded_dimensions = (current.width, current.height);
+        let decoded_revision = current.revision;
         let reading = tokio::spawn(async move {
             if let Some(output) = stdout.as_mut() {
                 let mut frame = vec![0u8; frame_len];
                 loop {
                     if output.read_exact(&mut frame).await.is_err() { break; }
-                    if let Ok(mut slot) = frame_sink.lock() { *slot = Some(frame.clone()); }
+                    if let Ok(mut slot) = frame_sink.lock() { *slot = Some(CameraFrame { bytes: frame.clone(), width: decoded_dimensions.0, height: decoded_dimensions.1, revision: decoded_revision, decoded_at: std::time::Instant::now() }); }
                     if let Ok(mut current) = frame_status.lock() { current.decoded = current.decoded.saturating_add(1); }
                 }
             }

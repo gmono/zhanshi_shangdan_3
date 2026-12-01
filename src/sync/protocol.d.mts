@@ -1,3 +1,4 @@
+import type { PhotoPreview } from '../photo/preview';
 export type Role = 'controller' | 'display';
 export interface MapViewState { center: [number, number]; zoom: number; space?: 'image-relative' }
 export interface MapState {
@@ -6,6 +7,7 @@ export interface MapState {
   showPoints: boolean;
   comparison: boolean;
   page: string;
+  photo?: PhotoPreview | null;
   outerSplits: number[];
   innerSplits: number[][];
   mapViews?: Record<string, MapViewState>;

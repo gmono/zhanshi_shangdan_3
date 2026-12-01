@@ -1,15 +1,17 @@
 const cameraValid = value => value && Array.isArray(value.center) && value.center.length === 2 && value.center.every(n => Number.isFinite(n) && Math.abs(n) <= 1e12) && Number.isFinite(value.zoom) && value.zoom >= 0 && value.zoom <= 24;
 const splitsValid = values => Array.isArray(values) && values.every((n, i) => Number.isFinite(n) && n >= 0 && n <= 1 && (i === 0 || n >= values[i - 1]));
-const pageValid = value => typeof value === 'string' && /^(comparison|map-[1-9][0-9]?|camera)$/.test(value);
+const pageValid = value => typeof value === 'string' && /^(comparison|map-[1-9][0-9]?|camera|camera-edit)$/.test(value);
+const photoValid = value => value === null || (value && typeof value === 'object' && !Array.isArray(value) && Object.keys(value).length === 3 && Object.keys(value).every(key => ['photoId', 'resourceId', 'version'].includes(key)) && typeof value.photoId === 'string' && /^photo-[a-f0-9]{32}$/.test(value.photoId) && Number.isSafeInteger(value.version) && (value.resourceId === null ? value.version === 0 : typeof value.resourceId === 'string' && /^[a-f0-9]{64}$/.test(value.resourceId) && value.version > 0));
 export function parseState(value) {
   if (!cameraValid(value) || typeof value.showPoints !== 'boolean' || typeof value.comparison !== 'boolean') return null;
-  const { center, zoom, showPoints, comparison, splits, page, outerSplits, innerSplits, mapViews, comparisonViews } = value;
+  const { center, zoom, showPoints, comparison, splits, page, outerSplits, innerSplits, mapViews, comparisonViews, photo } = value;
+  if (photo !== undefined && !photoValid(photo)) return null;
   const legacy = page === undefined && outerSplits === undefined && innerSplits === undefined;
   if (legacy) {
     if (!splitsValid(splits) || splits.length !== 2) return null;
     return { center: [...center], zoom, showPoints, comparison, splits: [...splits] };
   }
-  if (typeof page !== 'string' || !/^(comparison|map-[1-9][0-9]?|camera)$/.test(page)) return null;
+  if (!pageValid(page)) return null;
   if (!splitsValid(outerSplits) || !Array.isArray(innerSplits) || innerSplits.length !== outerSplits.length + 1 || !innerSplits.every(splitsValid)) return null;
   if (!splitsValid(splits) || splits.length !== 2) return null;
   const cameras = {};
@@ -29,13 +31,13 @@ export function parseState(value) {
       placeCameras[key] = { center: [...camera.center], zoom: camera.zoom, space: 'image-relative' };
     }
   }
-  return { center: [...center], zoom, showPoints, comparison: page === 'comparison', page, outerSplits: [...outerSplits], innerSplits: innerSplits.map(list => [...list]), splits: [...splits], ...(mapViews !== undefined ? { mapViews: cameras } : {}), ...(comparisonViews !== undefined ? { comparisonViews: placeCameras } : {}) };
+  return { center: [...center], zoom, showPoints, comparison: page === 'comparison', page, outerSplits: [...outerSplits], innerSplits: innerSplits.map(list => [...list]), splits: [...splits], ...(mapViews !== undefined ? { mapViews: cameras } : {}), ...(comparisonViews !== undefined ? { comparisonViews: placeCameras } : {}), ...(photo !== undefined ? { photo: photo ? { photoId: photo.photoId, resourceId: photo.resourceId, version: photo.version } : null } : {}) };
 }
 export function canPublish(role) { return role === 'controller' || role === 'display'; }
 
 export function mergeStatePatch(base, pageId, patch, replace = false) {
   if (!pageValid(pageId) || !patch || typeof patch !== 'object' || Array.isArray(patch)) return null;
-  const fields = ['center', 'zoom', 'showPoints', 'comparison', 'page', 'outerSplits', 'innerSplits', 'mapViews', 'comparisonViews', 'splits'];
+  const fields = ['center', 'zoom', 'showPoints', 'comparison', 'page', 'outerSplits', 'innerSplits', 'mapViews', 'comparisonViews', 'splits', 'photo'];
   if (Object.keys(patch).some(key => !fields.includes(key))) return null;
   if (patch.page !== undefined && patch.page !== pageId) return null;
   if (replace) return parseState(patch);

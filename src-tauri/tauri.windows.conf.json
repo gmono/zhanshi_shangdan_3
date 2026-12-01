@@ -1,6 +1,9 @@
 {
   "bundle": {
-    "windows": {"nsis": {"installMode": "perMachine", "installerHooks": "../scripts/windows-installer-hooks.nsh"}},
-    "resources": {"tools/vips/":"tools/vips/"}
+    "windows": {
+      "nsis": {"installMode": "perMachine", "installerHooks": "../scripts/windows-installer-hooks.nsh"},
+      "webviewInstallMode": {"type": "fixedRuntime", "path": "tools/webview2"}
+    },
+    "resources": {"tools/vips/":"tools/vips/", "tools/ffmpeg/":"tools/ffmpeg/", "tools/运行依赖清单.json":"tools/运行依赖清单.json"}
   }
 }

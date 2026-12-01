@@ -18,7 +18,7 @@ const HEARTBEAT_TIMEOUT: Duration = Duration::from_millis(75);
 #[derive(Default)] pub struct RelayHandle { task: Mutex<Option<JoinHandle<()>>> }
 
 fn valid_page(value: &str) -> bool {
-    value == "comparison" || value == "camera" || value.strip_prefix("map-").is_some_and(|number| {
+    value == "comparison" || value == "camera" || value == "camera-edit" || value.strip_prefix("map-").is_some_and(|number| {
         !number.is_empty() && !number.starts_with('0') && number.len() <= 2 && number.chars().all(|ch| ch.is_ascii_digit())
     })
 }
@@ -44,6 +44,17 @@ fn valid_camera(value: &Value) -> bool {
     }
 }
 
+fn valid_photo(value: &Value) -> bool {
+    if value.is_null() { return true; }
+    let Some(object) = value.as_object() else { return false };
+    if object.len() != 3 || object.keys().any(|key| !["photoId", "resourceId", "version"].contains(&key.as_str())) { return false; }
+    let hex = |text: &str, size: usize| text.len() == size && text.bytes().all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase());
+    if !value.get("photoId").and_then(Value::as_str).and_then(|id| id.strip_prefix("photo-")).is_some_and(|id| hex(id, 32)) { return false; }
+    let Some(version) = value.get("version").and_then(Value::as_u64).filter(|number| *number <= 9_007_199_254_740_991) else { return false; };
+    if value.get("resourceId").is_some_and(Value::is_null) { version == 0 }
+    else { version > 0 && value.get("resourceId").and_then(Value::as_str).is_some_and(|id| hex(id, 64)) }
+}
+
 fn valid_state(value: &Value) -> bool {
     let Some(object) = value.as_object() else { return false };
     if !value.get("center").and_then(Value::as_array).is_some_and(|center| center.len() == 2 && center.iter().all(|n| n.as_f64().is_some_and(|v| v.is_finite() && v.abs() <= 1e12)))
@@ -52,6 +63,7 @@ fn valid_state(value: &Value) -> bool {
         || !value.get("comparison").is_some_and(Value::is_boolean)
         || !value.get("splits").is_some_and(valid_splits)
         || value["splits"].as_array().is_none_or(|splits| splits.len() != 2) { return false; }
+    if value.get("photo").is_some_and(|photo| !valid_photo(photo)) { return false; }
     let legacy = !object.contains_key("page") && !object.contains_key("outerSplits") && !object.contains_key("innerSplits");
     if legacy { return true; }
     let Some(page) = value.get("page").and_then(Value::as_str) else { return false };
@@ -79,7 +91,7 @@ fn valid_state(value: &Value) -> bool {
 
 fn merge_state_patch(base: Option<&Value>, page_id: &str, patch: &Value, replace: bool) -> Option<Value> {
     if !valid_page(page_id) || !patch.is_object() { return None; }
-    let fields = ["center", "zoom", "showPoints", "comparison", "page", "outerSplits", "innerSplits", "mapViews", "comparisonViews", "splits"];
+    let fields = ["center", "zoom", "showPoints", "comparison", "page", "outerSplits", "innerSplits", "mapViews", "comparisonViews", "splits", "photo"];
     let patch_object = patch.as_object()?;
     if patch_object.keys().any(|key| !fields.contains(&key.as_str()))
         || patch.get("page").and_then(Value::as_str).is_some_and(|page| page != page_id) { return None; }
@@ -322,6 +334,21 @@ mod tests {
     use futures_util::{SinkExt, StreamExt};
     use tokio::{time::{sleep, timeout}, net::TcpListener};
     use tokio_tungstenite::connect_async;
+
+    #[test]
+    fn photo_state_only_contains_final_preview_reference() {
+        let photo = json!({"photoId":format!("photo-{}", "a".repeat(32)), "resourceId":"b".repeat(64), "version":1});
+        assert!(valid_page("camera-edit")); assert!(valid_photo(&photo));
+        let mut pending = photo.clone(); pending["resourceId"] = Value::Null; pending["version"] = json!(0);
+        assert!(valid_photo(&pending));
+        for key in ["original", "foreground", "library", "base64", "url"] {
+            let mut bad = photo.clone(); bad[key] = json!("private-image"); assert!(!valid_photo(&bad));
+        }
+        let seed = json!({"center":[0,0],"zoom":3,"showPoints":false,"comparison":false,"page":"camera","outerSplits":[0.3,0.7],"innerSplits":[[0],[0],[0]],"splits":[0.3,0.7]});
+        let editing = merge_state_patch(Some(&seed), "camera-edit", &json!({"page":"camera-edit","comparison":false,"photo":pending}), false).unwrap();
+        assert_eq!(editing["page"], "camera-edit");
+        assert_eq!(merge_state_patch(Some(&editing), "camera-edit", &json!({"photo":photo}), false).unwrap()["photo"], photo);
+    }
 
     #[test]
     fn comparison_cameras_merge_by_place_without_overwriting_splits() {

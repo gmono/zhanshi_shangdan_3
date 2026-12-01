@@ -9,10 +9,20 @@ import {createOriginals} from './create-e2e-originals.mjs';
 const dir=resolve(process.env.E2E_REPORT_DIR||'tmp/e2e');await mkdir(dir,{recursive:true});
 const children=[];const logs=resolve(dir,'http-requests.ndjson');await writeFile(logs,'');
 const host=process.env.E2E_SERVER_IP||'127.0.0.1';
-function launch(command,args,env={}){const child=spawn(command,args,{stdio:'inherit',env:{...process.env,...env}});children.push(child);child.on('error',e=>{console.error(e);process.exitCode=1;});return child;}
-let proxy;
+function launch(command,args,env={}){
+  const environment={...process.env};
+  for(const [key,value] of Object.entries(env)){
+    // Windows 环境变量不区分大小写，必须同时去掉旧 Path，不能让它掩盖精简后的 PATH。
+    if(process.platform==='win32')for(const existing of Object.keys(environment))if(existing.toLowerCase()===key.toLowerCase())delete environment[existing];
+    environment[key]=value;
+  }
+  const child=spawn(command,args,{stdio:'inherit',env:environment});children.push(child);child.on('error',e=>{console.error(e);process.exitCode=1;});return child;
+}
+let proxy;let windowsPid=null;
 if(process.env.E2E_WINDOWS_APP){
-  launch(process.env.E2E_WINDOWS_APP,[]);
+  // 只精简已安装应用的环境，不影响 Node/Playwright 等开发验收工具。
+  const env=process.platform==='win32'?{PATH:`${process.env.SystemRoot}\\System32;${process.env.SystemRoot}`,EXHIBITION_VIPS:'Z:\\禁止外部组件\\vips.exe'}:{};
+  windowsPid=launch(process.env.E2E_WINDOWS_APP,[],env).pid;
 }else{
   const root=resolve(dir,'originals');await createOriginals(root);
   const binary=process.env.E2E_NATIVE_BINARY;
@@ -60,5 +70,5 @@ async function waitForSync(){
 }
 try{await waitForSync();}catch(error){close();throw error;}
 if(!process.env.E2E_NO_FRONTEND)launch(process.execPath,[resolve('node_modules/vite/bin/vite.js'),'preview','--host','127.0.0.1','--port',process.env.E2E_FRONTEND_PORT||'1430','--strictPort']);
-await writeFile(resolve(dir,'server.json'),JSON.stringify({host,frontendPort:Number(process.env.E2E_FRONTEND_PORT||1430),windowsApp:process.env.E2E_WINDOWS_APP||null}));
+await writeFile(resolve(dir,'server.json'),JSON.stringify({host,frontendPort:Number(process.env.E2E_FRONTEND_PORT||1430),windowsApp:process.env.E2E_WINDOWS_APP||null,windowsPid}));
 setInterval(()=>{},1000);

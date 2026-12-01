@@ -21,8 +21,9 @@ use tauri::State;
 fn start_tile_server(app:tauri::AppHandle) -> Result<(),String> {
     let exe=std::env::current_exe().map_err(|e|e.to_string())?;
     let root=map_assets::resource_root(&exe,std::env::var_os("EXHIBITION_RESOURCE_DIR").as_deref())?;
-    let vips=if let Some(path)=std::env::var_os("EXHIBITION_VIPS") {std::path::PathBuf::from(path)}
-        else {app.path().resource_dir().map_err(|e|e.to_string())?.join("tools/vips/bin/vips.exe")};
+    let vips=app.path().resource_dir().map_err(|e|e.to_string())?.join("tools/vips/bin/vips.exe");
+    #[cfg(not(target_os = "windows"))]
+    let vips=std::env::var_os("EXHIBITION_VIPS").map(std::path::PathBuf::from).unwrap_or(vips);
     let cache=root.join(".cache");
     tauri::async_runtime::spawn(async move {
         if let Err(error)=tile_server::run(root,cache,vips,&format!("0.0.0.0:{}",tile_server::PORT)).await {eprintln!("{error}");}
@@ -72,10 +73,11 @@ async fn stop_sync_relay(relay: State<'_, Arc<relay::RelayHandle>>) -> Result<()
 async fn discover_displays() -> Result<Vec<serde_json::Value>, String> { relay::discover_displays().await }
 
 #[tauri::command]
-fn exit_tablet(app: tauri::AppHandle) -> Result<(), String> {
+async fn exit_tablet(app: tauri::AppHandle) -> Result<(), String> {
     #[cfg(target_os = "ios")]
     {
-        // iOS 的事件循环忽略普通退出请求；用户确认后先清理再结束进程。
+        // 避免在同步 IPC 调度持有资源时执行退出清理；仅在用户明确确认后调用。
+        // iOS 的事件循环忽略普通退出请求，因此清理后直接结束进程。
         app.cleanup_before_exit();
         std::process::exit(0);
     }

@@ -9,6 +9,8 @@ interface Props {
   host: string;
   onBack?: () => void;
   disabled?: boolean;
+  capturing?: boolean;
+  onCapture?: () => Promise<void>;
 }
 
 const labels = { near: '近焦', far: '远焦', in: '放大', out: '缩小' } as const;
@@ -27,7 +29,7 @@ const keyCommands = {
 } as const satisfies Record<string, { action: Action; axis: Axis }>;
 interface DragState { pointerId: number | null; startX: number; startY: number; startSpread: { zoom: number; focus: number }; action: Action | null; axis: Axis | null; speed: number; lastSentAt: number }
 
-export function CameraPage({ controller, host, onBack, disabled = false }: Props) {
+export function CameraPage({ controller, host, onBack, disabled = false, capturing = false, onCapture }: Props) {
   const [status, setStatus] = useState(controller ? '鼠标或触控拖动调节镜头' : '正在等待相机画面…');
   const [error, setError] = useState('');
   const [live, setLive] = useState(false);
@@ -221,6 +223,7 @@ export function CameraPage({ controller, host, onBack, disabled = false }: Props
           </div>
         </div>
       </section>
+      <div className="camera-shutter-row"><button type="button" className={`camera-shutter${capturing ? ' is-busy' : ''}`} aria-label="拍照" disabled={disabled || capturing || !host || !onCapture} onClick={() => { setError(''); void onCapture?.().catch(reason => setError(reason instanceof Error ? reason.message : String(reason))); }}><span /></button></div>
       {error && <p className="camera-remote-status is-error" role="alert">{error}</p>}
     </main> : <div className="camera-view" aria-label="相机画面">
       <canvas ref={canvas} className="camera-canvas" width={1280} height={720} />

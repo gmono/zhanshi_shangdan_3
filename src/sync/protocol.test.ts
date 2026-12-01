@@ -1,6 +1,25 @@
 import { describe, expect, it } from 'vitest';
 import { mergeStatePatch, parseState, canPublish } from './protocol.mjs';
 
+describe('照片同步只携带最终资源标识', () => {
+  const base = { center: [0, 0], zoom: 3, showPoints: false, comparison: false, page: 'camera', outerSplits: [0.3, 0.7], innerSplits: [[0], [0], [0]], splits: [0.3, 0.7] };
+  const photo = { photoId: `photo-${'a'.repeat(32)}`, resourceId: 'b'.repeat(64), version: 1 };
+  it('支持拍照等待及最终合成图，页面直接切入编辑', () => {
+    const pending = { ...photo, resourceId: null, version: 0 };
+    const editing = mergeStatePatch(base, 'camera-edit', { page: 'camera-edit', comparison: false, photo: pending });
+    expect(editing).toMatchObject({ page: 'camera-edit', photo: pending });
+    expect(mergeStatePatch(editing, 'camera-edit', { photo })).toMatchObject({ page: 'camera-edit', photo });
+  });
+  it('原图、前景、图片库及 Base64 不能混入照片同步状态', () => {
+    for (const key of ['original', 'foreground', 'library', 'base64', 'url']) {
+      expect(parseState({ ...base, page: 'camera-edit', photo: { ...photo, [key]: 'secret-image' } })).toBeNull();
+      expect(mergeStatePatch(base, 'camera-edit', { [key]: 'secret-image' })).toBeNull();
+    }
+    expect(parseState({ ...base, photo: { ...photo, resourceId: '../original.jpg' } })).toBeNull();
+    expect(parseState({ ...base, photo: { ...photo, resourceId: null, version: 1 } })).toBeNull();
+  });
+});
+
 describe('多端同步协议', () => {
   it('接受合法相机和图层状态', () => {
     expect(parseState({ center: [120.16, 30.25], zoom: 12, showPoints: true, comparison: true, splits: [0.33, 0.67] })).toEqual({ center: [120.16, 30.25], zoom: 12, showPoints: true, comparison: true, splits: [0.33, 0.67] });

@@ -1,0 +1,30 @@
+.camera-shutter-row { flex: none; display: flex; justify-content: center; padding: 0 0 4px; }
+.camera-shutter { width: 68px; height: 68px; border: 2px solid #f2f4f3; border-radius: 50%; padding: 5px; background: transparent; cursor: pointer; touch-action: manipulation; }
+.camera-shutter span { display: block; width: 100%; height: 100%; border-radius: 50%; background: #f2f4f3; transition: opacity 150ms, transform 150ms; }
+.camera-shutter:active span { transform: scale(.92); }
+.camera-shutter:disabled { opacity: .4; cursor: default; }
+.photo-display { position: absolute; inset: 0; margin: 0; overflow: hidden; background: #000; }
+.display-content .photo-display { position: fixed; inset: 0; width: 100vw; height: 100dvh; }
+.photo-display img { display: block; width: 100%; height: 100%; object-fit: contain; user-select: none; -webkit-user-drag: none; }
+.photo-display-error { position: absolute; bottom: 24px; width: 100%; margin: 0; text-align: center; color: #efb2a7; font-size: 14px; }
+.photo-editor { --ion-color-primary: #f2f4f3; --ion-color-primary-rgb: 242,244,243; position: absolute; inset: 0; display: grid; grid-template-rows: auto minmax(0,1fr) auto; gap: 8px; padding: env(safe-area-inset-top,0) env(safe-area-inset-right,0) env(safe-area-inset-bottom,0) env(safe-area-inset-left,0); color: #f2f4f3; background: var(--app-canvas,#111416); }
+.photo-editor-header { display: flex; align-items: center; min-height: 52px; padding: 4px 16px; border-bottom: 1px solid rgba(255,255,255,.12); }
+.photo-editor-header h1 { margin: 0 auto; padding-right: 110px; font-size: 18px; font-weight: 500; }
+.photo-editor ion-button { --color: #f2f4f3; --border-radius: 10px; font-family: inherit; }
+.photo-editor-stage { min-height: 0; display: flex; align-items: center; justify-content: center; overflow: hidden; padding: 0 24px; }
+.photo-editor-stage > img { display: block; height: 100%; width: auto; max-width: 100%; aspect-ratio: 4/3; object-fit: contain; background: #fff; border: 1px solid rgba(255,255,255,.2); box-shadow: 0 6px 30px rgba(0,0,0,.3); user-select: none; -webkit-user-drag: none; }
+.photo-editor > .photo-display { position: relative; grid-row: 2; min-height: 0; }
+.photo-editor-library { padding: 0 24px 10px; border-top: 1px solid rgba(255,255,255,.12); background: rgba(31,35,38,.7); }
+.photo-editor-library-heading { display: flex; align-items: center; justify-content: space-between; min-height: 40px; color: #c9cece; font-size: 14px; }
+.photo-editor-backgrounds { display: flex; align-items: stretch; gap: 10px; overflow-x: auto; padding: 3px 3px 8px; touch-action: pan-x; }
+.photo-background-card { position: relative; flex: 0 0 128px; border: 1px solid rgba(255,255,255,.2); border-radius: 10px; overflow: hidden; background: rgba(255,255,255,.04); }
+.photo-background-card.is-selected { border-color: #f2f4f3; box-shadow: 0 0 0 1px #f2f4f3; }
+.photo-background-choice { display: flex; flex-direction: column; align-items: center; padding: 0; border: 0; width: 100%; color: #f2f4f3; background: transparent; font: inherit; cursor: pointer; }
+.photo-background-choice img { display: block; width: 128px; height: 86px; object-fit: cover; background: #fff; }
+.photo-background-choice span { display: block; width: 100%; padding: 5px 7px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; text-align: center; }
+.photo-background-delete { position: absolute; top: 5px; right: 5px; display: grid; place-items: center; width: 28px; height: 28px; padding: 0; border: 1px solid rgba(255,255,255,.25); border-radius: 50%; background: rgba(20,23,25,.8); color: #f2f4f3; cursor: pointer; }
+.photo-editor-progress { display: flex; align-items: center; justify-content: center; gap: 7px; height: 22px; color: #bdc3c3; font-size: 13px; }
+.photo-editor-progress ion-spinner { width: 24px; height: 18px; color: inherit; }
+.photo-editor-alert { --ion-color-primary: #f2f4f3; --ion-color-primary-rgb: 242,244,243; }
+.photo-editor-error { margin: 4px 0; font-size: 13px; text-align: center; color: #efb2a7; }
+@media(max-height:600px) { .camera-shutter { width: 54px; height: 54px; } .photo-background-choice img { height: 62px; } .photo-editor-header { min-height: 44px; } }
