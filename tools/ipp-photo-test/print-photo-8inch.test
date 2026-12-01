@@ -1,0 +1,84 @@
+# 8 寸横版照片：严格检查，不接受替换成 A4 或其他媒体。
+{
+  NAME "Validate 8-inch photo attributes"
+  OPERATION Validate-Job
+  GROUP operation-attributes-tag
+  ATTR charset attributes-charset utf-8
+  ATTR language attributes-natural-language en
+  ATTR uri printer-uri $uri
+  ATTR name requesting-user-name $user
+  ATTR mimetype document-format $filetype
+  ATTR boolean ipp-attribute-fidelity true
+  GROUP job-attributes-tag
+  ATTR keyword media na_index-4x6-ext_6x8in
+  ATTR collection media-col {
+    MEMBER collection media-size {
+      MEMBER integer x-dimension 15240
+      MEMBER integer y-dimension 20320
+    }
+    MEMBER integer media-left-margin 0
+    MEMBER integer media-right-margin 0
+    MEMBER integer media-top-margin 0
+    MEMBER integer media-bottom-margin 0
+  }
+  ATTR enum orientation-requested 4
+  ATTR resolution printer-resolution 300dpi
+  ATTR enum print-quality 5
+  ATTR keyword print-color-mode color
+  ATTR keyword sides one-sided
+  STATUS successful-ok
+}
+{
+  NAME "Submit one 8-inch photo"
+  OPERATION Print-Job
+  GROUP operation-attributes-tag
+  ATTR charset attributes-charset utf-8
+  ATTR language attributes-natural-language en
+  ATTR uri printer-uri $uri
+  ATTR name requesting-user-name $user
+  ATTR name job-name $jobname
+  ATTR mimetype document-format $filetype
+  ATTR boolean ipp-attribute-fidelity true
+  GROUP job-attributes-tag
+  ATTR integer copies 1
+  ATTR keyword media na_index-4x6-ext_6x8in
+  ATTR collection media-col {
+    MEMBER collection media-size {
+      MEMBER integer x-dimension 15240
+      MEMBER integer y-dimension 20320
+    }
+    MEMBER integer media-left-margin 0
+    MEMBER integer media-right-margin 0
+    MEMBER integer media-top-margin 0
+    MEMBER integer media-bottom-margin 0
+  }
+  ATTR enum orientation-requested 4
+  ATTR resolution printer-resolution 300dpi
+  ATTR enum print-quality 5
+  ATTR keyword print-color-mode color
+  ATTR keyword sides one-sided
+  FILE $filename
+  STATUS successful-ok
+  EXPECT job-id OF-TYPE integer WITH-VALUE >0
+  EXPECT job-uri OF-TYPE uri
+}
+{
+  NAME "Wait for renderer completion, not just submission"
+  OPERATION Get-Job-Attributes
+  GROUP operation-attributes-tag
+  ATTR charset attributes-charset utf-8
+  ATTR language attributes-natural-language en
+  ATTR uri printer-uri $uri
+  ATTR integer job-id $job-id
+  ATTR name requesting-user-name $user
+  STATUS successful-ok
+  EXPECT job-state OF-TYPE enum WITH-VALUE 9 REPEAT-NO-MATCH REPEAT-LIMIT 20
+  DISPLAY job-state
+  DISPLAY job-state-reasons
+  DISPLAY job-state-message
+  DISPLAY media
+  DISPLAY media-col
+  DISPLAY orientation-requested
+  DISPLAY printer-resolution
+  DISPLAY job-impressions-completed
+}

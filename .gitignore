@@ -59,6 +59,9 @@ __pycache__/
 *.heif
 
 # 本机配置和签名材料；示例配置必须保留。
+/百度云
+/百度云.json
+/baidu-cloud.json
 .env
 .env.*
 !.env.example

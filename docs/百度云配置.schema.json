@@ -1,0 +1,14 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "百度云人像分割配置",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version", "provider", "appId", "apiKey", "secretKey"],
+  "properties": {
+    "version": { "const": 1 },
+    "provider": { "const": "baidu" },
+    "appId": { "type": "string", "pattern": "^[0-9]{1,32}$" },
+    "apiKey": { "type": "string", "minLength": 1, "maxLength": 4096, "pattern": "^[!-~]+$" },
+    "secretKey": { "type": "string", "minLength": 1, "maxLength": 4096, "pattern": "^[!-~]+$" }
+  }
+}

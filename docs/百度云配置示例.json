@@ -1,0 +1,7 @@
+{
+  "version": 1,
+  "provider": "baidu",
+  "appId": "123456789",
+  "apiKey": "YOUR_API_KEY",
+  "secretKey": "YOUR_SECRET_KEY"
+}

@@ -73,7 +73,12 @@ button:focus-visible, a:focus-visible, ion-button:focus-visible { outline: 2px s
 .connection-error { margin: 12px 3px; color: #efb2a7; font-size: 13px; line-height: 1.5; }
 .connection-required { position: absolute; z-index: 50; inset: 0; margin: 0; width: 100%; height: 100%; --background: #191d20; --background-hover: #202629; --color: #cbd4d2; --border-radius: 0; font-size: 18px; }
 .display-status { position: absolute; z-index: 60; inset: 0; display: flex; align-items: center; justify-content: center; padding: 24px; background: #000; color: #cbd4d2; font-size: 18px; text-align: center; }
+.settings-page > ion-header { --ion-color-primary: #f2f4f3; --ion-color-primary-rgb: 242, 244, 243; }
 .settings-content { --background: var(--app-canvas); }
+.settings-tab-bar { position: sticky; top: 0; z-index: 4; width: min(680px, 100%); margin: 0 auto; padding: 16px 18px; background: var(--app-canvas); }
+.settings-tabs { --ion-color-primary: #f2f4f3; --ion-color-primary-rgb: 242, 244, 243; min-height: 44px; border: 1px solid #ffffff26; border-radius: 12px; background: #22272bd9; }
+.settings-tabs ion-segment-button { min-height: 42px; --color: #b9c2c0; --color-checked: #f2f4f3; --background: transparent; --background-checked: #3c4548; --indicator-color: #3c4548; --indicator-box-shadow: none; --border-radius: 10px; font-size: 14px; }
+.settings-tabs ion-segment-button::part(indicator-background) { border-radius: 9px; background: #3c4548; box-shadow: none; }
 .settings-content form { width: min(680px, 100%); margin: 0 auto; padding: 20px 18px 32px; }
 .settings-list { overflow: hidden; margin: 0 0 16px; border: 1px solid var(--app-divider); border-radius: 12px; background: var(--app-surface); }
 .settings-list ion-item { --background: var(--app-surface); --color: var(--ion-text-color); --border-color: var(--app-divider); --padding-start: 16px; --inner-padding-end: 16px; }
@@ -82,6 +87,13 @@ button:focus-visible, a:focus-visible, ion-button:focus-visible { outline: 2px s
 .settings-list ion-label p { margin-top: 4px; color: var(--app-muted); font-size: 13px; }
 .settings-list ion-input { --color: var(--ion-text-color); --placeholder-color: #87918e; --highlight-color-focused: var(--app-accent); min-height: 64px; font-size: 15px; }
 .save-connection { --background: var(--app-accent); --background-activated: #68bea9; --color: #13221e; --border-radius: 12px; min-height: 50px; font-weight: 620; }
+.baidu-cloud-settings { --app-accent: #f2f4f3; --ion-color-primary: #f2f4f3; --ion-color-primary-rgb: 242, 244, 243; --ion-color-primary-contrast: #22272b; width: min(680px, 100%); margin: 0 auto; padding: 0 18px 32px; }
+.baidu-cloud-settings > h2 { margin: 0 0 12px; font-size: 18px; font-weight: 620; }
+.baidu-cloud-settings .settings-list ion-icon { color: #dfe5e3; }
+.baidu-cloud-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.baidu-cloud-actions ion-button { margin: 0; min-height: 48px; --background: #22272bd9; --background-activated: #3c4548; --color: #f2f4f3; --border-color: #ffffff26; --border-width: 1px; --border-style: solid; --border-radius: 12px; }
+.baidu-cloud-message { margin: 12px 3px; color: var(--app-muted); font-size: 13px; }
+.baidu-cloud-message.is-error { color: #efb2a7; }
 .camera-settings-section { width: min(680px, 100%); margin: 0 auto; padding: 0 18px 32px; }
 .camera-settings-section > h2 { margin: 0 0 10px; font-size: 18px; }
 .camera-settings-hint { color: var(--app-muted); font-size: 13px; line-height: 1.6; overflow-wrap: anywhere; }
@@ -155,7 +167,7 @@ button:focus-visible, a:focus-visible, ion-button:focus-visible { outline: 2px s
 .camera-view { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; background: #000; }
 .camera-canvas { display: block; width: 100%; height: 100%; object-fit: contain; }
 .camera-waiting { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; padding: 24px; color: #cbd4d2; background: radial-gradient(circle at 50% 45%, #222a2e, #000 70%); text-align: center; pointer-events: none; }
-.camera-waiting ion-icon { color: #79d8c2; font-size: 44px; opacity: .8; }
+.camera-waiting ion-icon { color: #dfe5e3; font-size: 44px; opacity: .8; }
 .camera-waiting strong { font-size: 18px; font-weight: 620; }
 .camera-waiting span { color: #9eaaa7; font-size: 14px; }
 .camera-waiting small { max-width: 520px; color: #87918e; font-size: 12px; line-height: 1.5; }
@@ -163,26 +175,26 @@ button:focus-visible, a:focus-visible, ion-button:focus-visible { outline: 2px s
 
 /* 横屏相机遥控台：无画面占位，以双轴箭头手势直接控制镜头。 */
 .camera-page.camera-controller { background: #111416; }
-.camera-remote { position: absolute; inset: 0; display: flex; flex-direction: column; gap: clamp(8px, 1.6vh, 14px); padding: calc(12px + env(safe-area-inset-top, 0px)) calc(20px + env(safe-area-inset-right, 0px)) calc(10px + env(safe-area-inset-bottom, 0px)) calc(20px + env(safe-area-inset-left, 0px)); color: #f2f4f3; background: radial-gradient(ellipse at 50% 42%, #252b2e 0, #191d20 72%); }
+.camera-remote { --app-accent: #f2f4f3; --ion-color-primary: #f2f4f3; --ion-color-primary-rgb: 242, 244, 243; position: absolute; inset: 0; display: flex; flex-direction: column; gap: clamp(8px, 1.6vh, 14px); padding: calc(12px + env(safe-area-inset-top, 0px)) calc(20px + env(safe-area-inset-right, 0px)) calc(10px + env(safe-area-inset-bottom, 0px)) calc(20px + env(safe-area-inset-left, 0px)); color: #f2f4f3; background: radial-gradient(ellipse at 50% 42%, var(--app-surface) 0, var(--app-canvas) 72%); }
 .camera-remote-header { flex: none; display: grid; grid-template-columns: minmax(100px, 1fr) auto minmax(140px, 1fr); align-items: center; min-height: 48px; gap: 12px; }
 .camera-remote-back { justify-self: start; margin: 0; min-height: 42px; --color: #dfe5e3; --background: #22272bd9; --background-activated: #3c4548; --border-radius: 12px; --box-shadow: 0 4px 16px #0005; }
 .camera-remote-header h1 { margin: 0; color: #f2f4f3; font-size: 18px; font-weight: 620; text-align: center; }
 .camera-remote-link { justify-self: end; display: inline-flex; align-items: center; gap: 8px; padding: 8px 12px; border: 1px solid #ffffff26; border-radius: 999px; color: var(--app-muted); background: #22272bd9; font-size: 12px; white-space: nowrap; }
 .camera-remote-link i { width: 7px; height: 7px; border-radius: 50%; background: #87918e; }
-.camera-remote-link.is-ready i { background: var(--app-accent); box-shadow: 0 0 8px #79d8c288; }
+.camera-remote-link.is-ready i { background: #f2f4f3; box-shadow: 0 0 8px #ffffff88; }
 .camera-remote-link.is-error { color: #efb2a7; }
 .camera-remote-link.is-error i { background: #ef8e80; }
 .camera-remote-console { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; align-items: center; gap: 8px; }
 .camera-remote-axis-hints { flex: none; width: min(100%, 1020px); display: flex; justify-content: space-between; gap: 18px; padding: 0 8px; color: var(--app-muted); font-size: clamp(12px, 1.7vh, 15px); }
 .camera-remote-axis-hints span { display: inline-flex; align-items: center; gap: 8px; }
 .camera-remote-axis-hints ion-icon { color: var(--app-accent); font-size: 18px; }
-.camera-remote-pad { position: relative; isolation: isolate; flex: 1 1 auto; min-height: 180px; width: min(100%, 1020px); max-height: 66vh; margin: auto; overflow: hidden; border: 1px solid #ffffff2b; border-radius: 48% / 34%; background: radial-gradient(ellipse at center, #293136 0%, #20272b 62%, #1b2124 100%); box-shadow: inset 0 2px 12px #ffffff0a, inset 0 -18px 36px #0003, 0 12px 34px #0005; touch-action: none; user-select: none; -webkit-user-select: none; cursor: grab; }
+.camera-remote-pad { position: relative; isolation: isolate; flex: 1 1 auto; min-height: 180px; width: min(100%, 1020px); max-height: 66vh; margin: auto; overflow: hidden; border: 1px solid #ffffff2b; border-radius: 48% / 34%; background: radial-gradient(ellipse at center, #2e3438 0%, var(--app-surface) 62%, var(--app-canvas) 100%); box-shadow: inset 0 2px 12px #ffffff0a, inset 0 -18px 36px #0003, 0 12px 34px #0005; touch-action: none; user-select: none; -webkit-user-select: none; cursor: grab; }
 .camera-remote-pad.is-disabled { opacity: .48; cursor: not-allowed; }
-.camera-remote-pad.is-dragging { cursor: grabbing; border-color: #79d8c27a; box-shadow: inset 0 2px 18px #79d8c20d, inset 0 -18px 36px #0003, 0 0 32px #79d8c21f; }
+.camera-remote-pad.is-dragging { cursor: grabbing; border-color: #ffffff7a; box-shadow: inset 0 2px 18px #ffffff0d, inset 0 -18px 36px #0003, 0 0 32px #ffffff1f; }
 .camera-remote-arc { position: absolute; z-index: -1; top: 12%; bottom: 12%; width: 22%; border-top: 1px solid #ffffff18; border-bottom: 1px solid #ffffff18; transition: transform 180ms cubic-bezier(.2,.8,.2,1), border-color 180ms ease; pointer-events: none; }
-.camera-remote-arc-left { left: 3%; border-left: 3px solid #79d8c24a; border-radius: 100% 0 0 100% / 50%; background: linear-gradient(90deg, #79d8c211, transparent 80%); }
-.camera-remote-arc-right { right: 3%; border-right: 3px solid #79d8c24a; border-radius: 0 100% 100% 0 / 50%; background: linear-gradient(270deg, #79d8c211, transparent 80%); }
-.camera-remote-pad.is-dragging .camera-remote-arc { border-top-color: #79d8c255; border-bottom-color: #79d8c255; }
+.camera-remote-arc-left { left: 3%; border-left: 3px solid #ffffff4a; border-radius: 100% 0 0 100% / 50%; background: linear-gradient(90deg, #ffffff08, transparent 80%); }
+.camera-remote-arc-right { right: 3%; border-right: 3px solid #ffffff4a; border-radius: 0 100% 100% 0 / 50%; background: linear-gradient(270deg, #ffffff08, transparent 80%); }
+.camera-remote-pad.is-dragging .camera-remote-arc { border-top-color: #ffffff55; border-bottom-color: #ffffff55; }
 .camera-remote-pad-label { position: absolute; z-index: 2; color: #aeb9b6; font-size: clamp(11px, 1.6vh, 14px); letter-spacing: .04em; pointer-events: none; }
 .camera-remote-pad-label.is-left { left: 8%; top: 50%; transform: translateY(-50%); }
 .camera-remote-pad-label.is-right { right: 8%; top: 50%; transform: translateY(-50%); }
@@ -199,8 +211,8 @@ button:focus-visible, a:focus-visible, ion-button:focus-visible { outline: 2px s
 .camera-remote-chevron.is-right { transform: rotate(180deg); }
 .camera-remote-chevron.is-up { transform: rotate(90deg); }
 .camera-remote-chevron.is-down { transform: rotate(-90deg); }
-.camera-remote-axis-arrow.is-current { color: #b9d9d1; opacity: .96; }
-.camera-remote-axis-arrow.is-active { color: var(--app-accent); opacity: 1; filter: drop-shadow(0 0 10px #79d8c24d); }
+.camera-remote-axis-arrow.is-current { color: #dfe5e3; opacity: .96; }
+.camera-remote-axis-arrow.is-active { color: #fff; opacity: 1; filter: drop-shadow(0 0 10px #ffffff4d); }
 .camera-remote-status { flex: none; display: flex; align-items: center; justify-content: center; gap: 9px; min-height: 32px; color: var(--app-muted); font-size: 13px; text-align: center; }
 .camera-remote-status ion-icon { color: var(--app-accent); font-size: 18px; }
 .camera-remote-status.is-error, .camera-remote-status.is-error ion-icon { color: #efb2a7; }

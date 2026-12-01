@@ -1,8 +1,9 @@
 import { useState, type FormEvent } from 'react';
-import { IonBackButton, IonButton, IonButtons, IonContent, IonHeader, IonIcon, IonInput, IonItem, IonLabel, IonList, IonModal, IonPage, IonTitle, IonToolbar } from '@ionic/react';
+import { IonBackButton, IonButton, IonButtons, IonContent, IonHeader, IonIcon, IonInput, IonItem, IonLabel, IonList, IonModal, IonPage, IonSegment, IonSegmentButton, IonTitle, IonToolbar } from '@ionic/react';
 import { radioOutline } from 'ionicons/icons';
 import { invoke, isTauri } from '@tauri-apps/api/core';
 import { CameraSettings } from './CameraSettings';
+import { BaiduCloudSettings } from './BaiduCloudSettings';
 import type { Connection, DiscoveredDisplay } from '../../sync/useSync';
 
 interface Props {
@@ -15,6 +16,7 @@ interface Props {
 }
 
 export function ConnectionPanel({ value, onSave, status, displays, error, homePath }: Props) {
+  const [tab, setTab] = useState<'connection' | 'camera' | 'baidu'>('connection');
   const [ip, setIp] = useState(value.ip);
   const [discovering, setDiscovering] = useState(false);
   const [searching, setSearching] = useState(false);
@@ -40,7 +42,15 @@ export function ConnectionPanel({ value, onSave, status, displays, error, homePa
         </IonToolbar>
       </IonHeader>
       <IonContent className="settings-content">
-        <form onSubmit={submit}>
+        <div className="settings-tab-bar"><IonSegment className="settings-tabs" value={tab} onIonChange={event => {
+          const next = event.detail.value;
+          if (next === 'connection' || next === 'camera' || next === 'baidu') setTab(next);
+        }} aria-label="设置分类">
+          <IonSegmentButton value="connection"><IonLabel>大屏连接</IonLabel></IonSegmentButton>
+          <IonSegmentButton value="camera"><IonLabel>摄像头</IonLabel></IonSegmentButton>
+          <IonSegmentButton value="baidu"><IonLabel>百度云</IonLabel></IonSegmentButton>
+        </IonSegment></div>
+        {tab === 'connection' && <form onSubmit={submit}>
           <IonList inset className="settings-list">
             <IonItem lines="none">
               <IonIcon slot="start" icon={radioOutline} color={status === '已连接' ? 'primary' : undefined} />
@@ -58,8 +68,9 @@ export function ConnectionPanel({ value, onSave, status, displays, error, homePa
           </IonList>
           {error && <p className="connection-error" role="alert">{error}</p>}
           <IonButton expand="block" type="submit" className="save-connection">保存连接</IonButton>
-        </form>
-        <CameraSettings host={value.ip} />
+        </form>}
+        {tab === 'camera' && <CameraSettings host={value.ip} />}
+        {tab === 'baidu' && <BaiduCloudSettings />}
         <IonModal isOpen={discovering} onDidDismiss={() => setDiscovering(false)}>
           <IonHeader><IonToolbar><IonTitle>搜索 Windows 大屏</IonTitle><IonButtons slot="end"><IonButton onClick={() => setDiscovering(false)}>关闭</IonButton></IonButtons></IonToolbar></IonHeader>
           <IonContent><IonList inset>{devices.length ? devices.map(device => <IonItem button key={device.ip} onClick={() => { setIp(device.ip); setDiscovering(false); }}><IonLabel><h2>{device.name}</h2><p>{device.ip}</p></IonLabel></IonItem>) : <IonItem><IonLabel>{isTauri() ? (searching ? '正在搜索局域网设备…' : '没有发现 Windows 大屏') : '网页调试不支持局域网搜索，请输入 IPv4 地址'}</IonLabel></IonItem>}</IonList></IonContent>

@@ -32,6 +32,7 @@ test('摄像头配置必须先测试成功再由保存按钮提交', async ({ pa
   await page.getByRole('button', { name: '连接 Windows 大屏', exact: true }).click();
   await page.getByRole('textbox', { name: 'Windows 地址', exact: true }).fill('127.0.0.1');
   await page.getByRole('button', { name: '保存连接', exact: true }).click();
+  await page.locator('ion-segment-button[value="camera"]').click();
   await expect(page.getByRole('region', { name: '摄像头设置' })).toBeVisible();
   const settings = page.getByRole('region', { name: '摄像头设置' });
   await settings.getByRole('textbox', { name: '摄像头地址', exact: true }).fill('192.168.1.50');

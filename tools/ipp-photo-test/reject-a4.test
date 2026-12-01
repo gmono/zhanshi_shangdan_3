@@ -1,0 +1,14 @@
+{
+  NAME "Reject A4 instead of silently substituting 8-inch photo media"
+  OPERATION Validate-Job
+  GROUP operation-attributes-tag
+  ATTR charset attributes-charset utf-8
+  ATTR language attributes-natural-language en
+  ATTR uri printer-uri $uri
+  ATTR name requesting-user-name $user
+  ATTR mimetype document-format application/pdf
+  ATTR boolean ipp-attribute-fidelity true
+  GROUP job-attributes-tag
+  ATTR keyword media iso_a4_210x297mm
+  STATUS client-error-attributes-or-values-not-supported
+}

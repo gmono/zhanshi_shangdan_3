@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from 'react';
 import { IonButton, IonIcon } from '@ionic/react';
-import { arrowBackOutline, cameraOutline, locateOutline, scanOutline } from 'ionicons/icons';
+import { arrowBackOutline, cameraOutline } from 'ionicons/icons';
 import { invoke, isTauri } from '@tauri-apps/api/core';
 import { createCameraRenderer, type CameraRenderer } from './cameraRenderer';
 
@@ -29,7 +29,6 @@ interface DragState { pointerId: number | null; startX: number; startY: number; 
 
 export function CameraPage({ controller, host, onBack, disabled = false }: Props) {
   const [status, setStatus] = useState(controller ? '鼠标或触控拖动调节镜头' : '正在等待相机画面…');
-  const [busy, setBusy] = useState<Action | null>(null);
   const [error, setError] = useState('');
   const [live, setLive] = useState(false);
   const [testFrame, setTestFrame] = useState(false);
@@ -73,7 +72,6 @@ export function CameraPage({ controller, host, onBack, disabled = false }: Props
   const sendControl = (action: Action | 'stop', axis: Axis, speed = 64) => {
     if (!controller || !host) return Promise.resolve();
     const execute = async () => {
-      setBusy(action === 'stop' ? null : action);
       setError('');
       if (action !== 'stop') setStatus(`正在${labels[action]}…`);
       try {
@@ -90,8 +88,6 @@ export function CameraPage({ controller, host, onBack, disabled = false }: Props
       } catch (reason) {
         setError(`控制失败：${reason instanceof Error ? reason.message : String(reason)}`);
         setStatus('相机控制服务未连接');
-      } finally {
-        setBusy(null);
       }
     };
     const queued = commandQueue.current.then(execute, execute);
@@ -209,7 +205,6 @@ export function CameraPage({ controller, host, onBack, disabled = false }: Props
         <span className={`camera-remote-link${error ? ' is-error' : host ? ' is-ready' : ''}`} role="status"><i />{error ? '控制连接异常' : host ? '等待摄像头' : '未连接大屏'}</span>
       </header>
       <section className="camera-remote-console" aria-label="鼠标或触控滑动镜头控制台">
-        <div className="camera-remote-axis-hints"><span><IonIcon icon={locateOutline} />上下拖动 · 焦点</span><span><IonIcon icon={scanOutline} />左右拖动 · 变倍</span></div>
         <div className={`camera-remote-pad${dragging ? ' is-dragging' : ''}${!host || disabled ? ' is-disabled' : ''}`} role="application" aria-label="镜头遥控区：左右滑动调节变倍，上下滑动调节焦点；键盘方向键也可操作" aria-disabled={!host || disabled} tabIndex={host && !disabled ? 0 : -1} data-control-action={feedback?.action ?? 'stop'} data-control-speed={feedback?.speed ?? 0}
           onPointerDown={onPadPointerDown} onPointerMove={onPadPointerMove} onPointerUp={endDrag} onPointerCancel={endDrag} onLostPointerCapture={endDrag} onKeyDown={onPadKeyDown} onKeyUp={onPadKeyUp} onBlur={onPadBlur}>
           <div className="camera-remote-arc camera-remote-arc-left" style={{ transform: `translateX(${-(spread.zoom - 0.5) * 40}px)` }} />
@@ -226,17 +221,13 @@ export function CameraPage({ controller, host, onBack, disabled = false }: Props
           </div>
         </div>
       </section>
-      <footer className={`camera-remote-status${error ? ' is-error' : ''}`} role="status" aria-live="polite">
-        <IonIcon icon={cameraOutline} />
-        <span>{error || (dragging && feedback ? `正在${labels[feedback.action]} · 力度 ${Math.round(feedback.speed / 255 * 100)}%` : feedback ? `最后指令：${labels[feedback.action]} · 力度 ${Math.round(feedback.speed / 255 * 100)}%（非镜头位置读数）` : busy ? `正在${labels[busy]}…` : status)}</span>
-      </footer>
+      {error && <p className="camera-remote-status is-error" role="alert">{error}</p>}
     </main> : <div className="camera-view" aria-label="相机画面">
       <canvas ref={canvas} className="camera-canvas" width={1280} height={720} />
       {(!live || testFrame) && <div className="camera-waiting">
         <IonIcon icon={cameraOutline} />
         <strong>相机画面</strong>
         <span>{status}</span>
-        {!isTauri() && <small>浏览器预览不提供共享内存画面；Windows 显示端由 Rust 解码后写入 SAB。</small>}
         {error && <small className="camera-error" role="alert">{error}</small>}
       </div>}
       {live && testFrame && <div className="camera-test-badge">测试画面 · 等待 GB28181 摄像机</div>}

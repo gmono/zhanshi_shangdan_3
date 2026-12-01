@@ -44,6 +44,8 @@ test('主页拍照进入相机页并同步，Windows 只显示画面没有控制
   await expect(page.locator('.camera-remote-axis-arrow-x')).toBeVisible();
   await expect(page.locator('.camera-remote-axis-arrow-y')).toBeVisible();
   await expect(page.locator('.camera-remote-pad-label')).toHaveCount(4);
+  await expect(page.locator('.camera-remote-axis-hints, .camera-remote-status')).toHaveCount(0);
+  await expect(page.locator('.camera-remote')).not.toContainText(/预览|非镜头位置读数|上下拖动|左右拖动|最后指令/);
   await expect(page.locator('.camera-remote .camera-waiting, .camera-remote canvas')).toHaveCount(0);
   await expect(page.getByRole('button', { name: '近焦', exact: true })).toHaveCount(0);
   const remoteBounds = await page.locator('.camera-remote').boundingBox();
@@ -75,7 +77,8 @@ test('主页拍照进入相机页并同步，Windows 只显示画面没有控制
   await expect(page.locator('.camera-remote-pad')).toHaveAttribute('data-last-pointer', 'mouse');
   await page.mouse.move(centerX + 120, centerY, { steps: 6 });
   await expect(page.locator('.camera-remote-axis-arrow-x')).toHaveClass(/is-active/);
-  await expect.poll(() => page.locator('.camera-remote-axis-arrow-x').evaluate(arrow => arrow.getBoundingClientRect().left)).toBeGreaterThan(initialArrowLeft + 40);
+  await expect.poll(() => page.locator('.camera-remote-axis-arrow-x').evaluate(arrow => arrow.getBoundingClientRect().left)).toBeLessThan(initialArrowLeft - 10);
+  await expect.poll(() => page.locator('.camera-remote-axis-arrow-x').evaluate(arrow => { const box = arrow.getBoundingClientRect(); return box.left + box.width / 2; })).toBeCloseTo(initialArrowLeft + initialArrowWidth / 2, 0);
   await expect.poll(() => page.locator('.camera-remote-axis-arrow-x').evaluate(arrow => arrow.getBoundingClientRect().width)).toBeGreaterThan(initialArrowWidth + 30);
   await expect(page.locator('.camera-remote-pad')).toHaveAttribute('data-control-action', 'in');
   await expect(page.locator('.camera-remote-pad')).toHaveAttribute('data-control-speed', /^(?:[1-9]\d?|1\d\d|2[0-5]\d)$/);
@@ -87,7 +90,7 @@ test('主页拍照进入相机页并同步，Windows 只显示画面没有控制
   await expect.poll(() => sentControls.some(command => command.path.endsWith('/zoom') && command.action === 'in')).toBeTruthy();
   await expect.poll(() => sentControls.some(command => command.path.endsWith('/zoom') && command.action === 'stop')).toBeTruthy();
   await expect(page.locator('.camera-remote-axis-arrow-x')).toHaveClass(/is-current/);
-  await expect(page.locator('.camera-remote-status')).toContainText('最后指令：放大');
+  await expect(page.locator('.camera-remote-status')).toHaveCount(0);
 
   await page.mouse.move(centerX, centerY);
   await page.mouse.down();
@@ -98,7 +101,8 @@ test('主页拍照进入相机页并同步，Windows 只显示画面没有控制
   await expect.poll(() => sentControls.some(command => command.path.endsWith('/focus') && command.action === 'stop')).toBeTruthy();
   expect(sentControls.filter(command => command.action !== 'stop').every(command => command.speed >= 16 && command.speed <= 255)).toBeTruthy();
   await expect(page.locator('.camera-remote-axis-arrow-y')).toHaveClass(/is-current/);
-  await expect(page.locator('.camera-remote-status')).toContainText('最后指令：近焦');
+  await expect(page.locator('.camera-remote-pad')).toHaveAttribute('data-control-action', 'near');
+  await expect(page.locator('.camera-remote-status')).toHaveCount(0);
   await page.getByRole('button', { name: '返回主页', exact: true }).click();
   await expect(page.locator('.camera-entry')).toBeVisible();
   await expect(stage(page)).toBeVisible();

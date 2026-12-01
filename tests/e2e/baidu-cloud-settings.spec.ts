@@ -1,0 +1,32 @@
+import { expect, test } from '@playwright/test';
+
+const fixture = { version: 1, provider: 'baidu', appId: '123456789', apiKey: 'test-api-key', secretKey: 'test-secret-key' };
+test('设置分类页签容纳百度云，JSON 导入不激活或持久化密钥', async ({ page }) => {
+  const cloudRequests: string[] = [];
+  page.on('request', request => { if (request.url().includes('aip.baidubce.com')) cloudRequests.push(request.url()); });
+  await page.setViewportSize({ width: 1194, height: 834 });
+  await page.goto('/settings?role=controller');
+  await expect(page.locator('.settings-tabs ion-segment-button')).toHaveCount(3);
+  await expect(page.locator('.baidu-cloud-settings')).toHaveCount(0);
+  await expect(page.locator('.camera-settings-section')).toHaveCount(0);
+  await page.locator('ion-segment-button[value="baidu"]').click();
+  const settings = page.getByRole('region', { name: '百度云配置' });
+  await expect(settings).toBeVisible();
+  await expect(page.locator('form:visible, .camera-settings-section:visible')).toHaveCount(0);
+  await settings.locator('input[type="file"]').setInputFiles({ name: 'baidu-cloud.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(fixture)) });
+  await expect(settings).toContainText('已导入，待保存');
+  await expect(settings.locator('ion-input[label="App ID"] input')).toHaveValue(fixture.appId);
+  await expect(settings.locator('ion-input[label="API Key"] input')).toHaveAttribute('type', 'password');
+  await expect(settings.locator('ion-input[label="Secret Key"] input')).toHaveAttribute('type', 'password');
+  await expect(settings.getByRole('button', { name: '保存', exact: true })).toBeDisabled();
+  expect(await page.evaluate(() => Object.values(localStorage).some(value => value.includes('test-api-key') || value.includes('test-secret-key')))).toBe(false);
+  expect(cloudRequests).toHaveLength(0);
+  await page.locator('ion-segment-button[value="connection"]').click();
+  await expect(settings).toHaveCount(0);
+  await expect(page.getByRole('textbox', { name: 'Windows 地址', exact: true })).toBeVisible();
+  await page.locator('ion-segment-button[value="baidu"]').click();
+  await expect(settings.locator('ion-input[label="API Key"] input')).toHaveValue('');
+  await expect(settings.locator('ion-input[label="Secret Key"] input')).toHaveValue('');
+  expect(cloudRequests).toHaveLength(0);
+  await page.screenshot({ path: `tmp/e2e/${test.info().project.name}-baidu-cloud-settings.png` });
+});

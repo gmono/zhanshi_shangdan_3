@@ -8,6 +8,7 @@ export default defineConfig(({command}) => ({
   clearScreen: false,
   server: {
     host: host || '0.0.0.0', port: 1420, strictPort: true,
+    fs: { deny: ['**/.env', '**/.env.*', '**/*.{crt,pem,p12,pfx,key,mobileprovision}', '**/.git/**', '**/百度云', '**/百度云.json', '**/baidu-cloud.json', '**/tmp/.credentials/**'] },
     hmr: host ? { protocol: 'ws', host, port: 1421 } : undefined,
     watch: { ignored: ['**/src-tauri/**', '**/public/zoomify/**', '**/assets/source-images/**', '**/tmp/**', '**/out/**'] },
   },

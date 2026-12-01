@@ -1,4 +1,6 @@
 mod relay;
+mod baidu_cloud;
+mod baidu_cloud_commands;
 #[cfg(not(target_os="ios"))]
 mod tile_server;
 #[cfg(not(target_os="ios"))]
@@ -119,6 +121,7 @@ async fn camera_attach() -> Result<serde_json::Value, String> {
 pub fn run() {
     tauri::Builder::default()
         .manage(Arc::new(relay::RelayHandle::default()))
+        .manage(baidu_cloud::BaiduCloudService::default())
         .plugin(tauri_plugin_os::init())
         .setup(|_app| {
             #[cfg(not(target_os="ios"))]
@@ -144,7 +147,9 @@ pub fn run() {
             }
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![start_sync_relay, stop_sync_relay, discover_displays, set_display_fullscreen, exit_tablet, camera_attach])
+        .invoke_handler(tauri::generate_handler![start_sync_relay, stop_sync_relay, discover_displays, set_display_fullscreen, exit_tablet, camera_attach,
+            baidu_cloud_commands::baidu_cloud_get_config, baidu_cloud_commands::baidu_cloud_test_config,
+            baidu_cloud_commands::baidu_cloud_save_config, baidu_cloud_commands::baidu_cloud_segment_photo])
         .run(tauri::generate_context!())
         .expect("展厅地图启动失败");
 }
