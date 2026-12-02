@@ -24,10 +24,13 @@ final class ConnectionUITests: XCTestCase {
         XCTAssertTrue(connect.waitForExistence(timeout: 40), "未显示连接入口")
         connect.tap()
         XCTAssertFalse(exitButton.exists, "设置页不能显示退出按钮")
-        let address = app.textFields.firstMatch
+        let address = app.textFields["Windows 地址"]
         XCTAssertTrue(address.waitForExistence(timeout: 15), "未显示 Windows 地址输入框")
+        waitUntilInteractive(address, "Windows 地址")
         address.tap()
-        address.typeText("127.0.0.1")
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 15), "Windows 地址输入框未取得软件键盘焦点")
+        // WebView 输入框通过当前软件键盘输入，避免转场后的旧元素快照丢失焦点。
+        app.typeText("127.0.0.1")
         app.buttons["保存连接"].tap()
         let permission = XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts.firstMatch
         if permission.waitForExistence(timeout: 3) {

@@ -16,6 +16,8 @@ if (!device) throw Error('缺少指定运行时的 iPad 模拟器：' + runtime)
 console.log(device.udid);
 NODE
 )
+# 原生输入测试必须有软件键盘，避免宿主硬件键盘连接使 XCTest 无法发送文字。
+defaults write com.apple.iphonesimulator ConnectHardwareKeyboard -bool false
 xcrun simctl boot "$device" 2>/dev/null || true
 xcrun simctl bootstatus "$device" -b
 xcrun simctl list runtimes -j > "$report/runtimes.json"
