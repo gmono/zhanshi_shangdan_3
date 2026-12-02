@@ -4,7 +4,8 @@ use std::{collections::BTreeMap, ffi::{c_char, c_int, c_void, CStr, CString}, ti
 type Service = *mut c_void;
 type BrowseCallback = unsafe extern "C" fn(Service, u32, u32, i32, *const c_char, *const c_char, *const c_char, *mut c_void);
 type ResolveCallback = unsafe extern "C" fn(Service, u32, u32, i32, *const c_char, *const c_char, u16, u16, *const u8, *mut c_void);
-#[link(name = "dns_sd")]
+// iOS 的 DNS-SD 符号由 libSystem 重导出，SDK 不提供独立 libdns_sd。
+#[link(name = "System")]
 unsafe extern "C" {
     fn DNSServiceBrowse(service: *mut Service, flags: u32, interface: u32, kind: *const c_char, domain: *const c_char, callback: BrowseCallback, context: *mut c_void) -> i32;
     fn DNSServiceResolve(service: *mut Service, flags: u32, interface: u32, name: *const c_char, kind: *const c_char, domain: *const c_char, callback: ResolveCallback, context: *mut c_void) -> i32;
