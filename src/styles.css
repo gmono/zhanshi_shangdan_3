@@ -235,3 +235,10 @@ button:focus-visible, a:focus-visible, ion-button:focus-visible { outline: 2px s
   .camera-remote-pad { min-height: 140px; }
   .camera-remote-status { min-height: 22px; }
 }
+
+.printer-settings { --app-accent: #f2f4f3; --ion-color-primary: #f2f4f3; --ion-color-primary-rgb: 242, 244, 243; --ion-color-primary-contrast: #22272b; width: min(680px, 100%); margin: 0 auto; padding: 0 18px 32px; }
+.printer-settings h2 { margin-top: 0; font-size: 18px; }
+.printer-settings-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.printer-settings-actions ion-button { margin: 0; min-height: 48px; --border-radius: 12px; }
+.printer-message { color: var(--app-muted); line-height: 1.6; overflow-wrap: anywhere; }
+.printer-message.is-error { color: #ffb4ab; }

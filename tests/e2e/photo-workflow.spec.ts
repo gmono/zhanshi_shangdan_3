@@ -20,7 +20,13 @@ test('iOS 收到 Windows 照片自动编辑，导入规范横图，Windows 只�
     canvas.width = 100; canvas.height = 200; context.fillStyle = '#2468cc'; context.fillRect(0, 0, 100, 200);
     return { original, foreground, background: canvas.toDataURL('image/png').split(',')[1] };
   });
-  let extractions = 0, captures = 0, uploaded = 0;
+  let extractions = 0, captures = 0, uploaded = 0, prints = 0;
+  await page.exposeFunction('__recordPhotoPrint', (args: { requestId: string; jpegBase64: string }) => {
+    expect(args.requestId).toMatch(/^print-[a-f0-9]{32}$/);
+    const jpeg = Buffer.from(args.jpegBase64, 'base64'); expect(jpeg.subarray(0, 2)).toEqual(Buffer.from([255, 216]));
+    const jfif = jpeg.indexOf(Buffer.from('JFIF\0')); expect(jfif).toBeGreaterThan(0); expect([...jpeg.subarray(jfif + 7, jfif + 12)]).toEqual([1, 1, 44, 1, 44]);
+    prints++; return { ticket: args.requestId, state: 'submitted', message: '任务已提交，等待打印机处理', canQuery: true };
+  });
   const images = new Map<string, Buffer>();
   const states: string[] = [];
   const displayContext = await browser.newContext({ viewport: { width: 1920, height: 1080 } });
@@ -56,6 +62,8 @@ test('iOS 收到 Windows 照片自动编辑，导入规范横图，Windows 只�
         await (window as unknown as { __recordPhotoExtraction: () => Promise<void> }).__recordPhotoExtraction();
         return { photoId: args.photoId, personNum: 1, foregroundBase64: foreground };
       }
+      if (command === 'printer_print_photo') return (window as unknown as { __recordPhotoPrint: (args: unknown) => Promise<unknown> }).__recordPhotoPrint(args);
+      if (command === 'printer_get_job') return { ticket: (args as unknown as { ticket: string }).ticket, state: 'completed', message: '打印机报告任务完成，请检查实际出纸', canQuery: true };
       throw new Error(`测试不允许调用 ${command}`);
     } } });
   }, { ip: host, foreground: fixtures.foreground });
@@ -101,6 +109,14 @@ test('iOS 收到 Windows 照片自动编辑，导入规范横图，Windows 只�
   });
   expect(saved).toMatchObject({ width: 2400, height: 1800, dpi: 300, jpegDpi: [1, 300, 300], left: [255, 255, 255, 255] });
   expect(saved.center[2]).toBeGreaterThan(180);
+  await expect(page.getByRole('button', { name: '打印照片', exact: true })).toBeEnabled();
+  await page.getByRole('button', { name: '打印照片', exact: true }).click();
+  await page.locator('ion-alert:visible button').filter({ hasText: '取消' }).click();
+  expect(prints).toBe(0);
+  await page.getByRole('button', { name: '打印照片', exact: true }).click();
+  await page.locator('ion-alert:visible button').filter({ hasText: '确认打印' }).click();
+  await expect.poll(() => prints).toBe(1);
+  await expect(page.getByRole('status').filter({ hasText: '打印机报告任务完成，请检查实际出纸' })).toBeVisible();
   await expect(display.locator('button, input, ion-button, canvas')).toHaveCount(0);
   expect(displayRequests.some(request => /POST |camera\/capture|baidu|foreground|library/.test(request))).toBe(false);
   expect(displayRequests.some(request => /PhotoEditorPage|photoPipeline|backgroundLibrary/.test(request))).toBe(false);

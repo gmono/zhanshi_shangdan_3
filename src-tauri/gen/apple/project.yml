@@ -51,10 +51,11 @@ targets:
         UISupportedInterfaceOrientations~ipad:
           - UIInterfaceOrientationLandscapeLeft
           - UIInterfaceOrientationLandscapeRight
-        CFBundleShortVersionString: 0.2.19
-        CFBundleVersion: 0.2.19
+        CFBundleShortVersionString: 0.2.20
+        CFBundleVersion: 0.2.20
         CFBundleDisplayName: 展厅App
-        NSLocalNetworkUsageDescription: 用于连接展厅大屏，同步地图视角和三图分割线。
+        NSLocalNetworkUsageDescription: 用于搜索并连接展厅大屏、摄像头及局域网打印机。
+        NSBonjourServices: ["_ipp._tcp", "_ipps._tcp"]
         NSAppTransportSecurity:
           NSAllowsLocalNetworking: true
           NSAllowsArbitraryLoadsInWebContent: true
@@ -69,6 +70,7 @@ targets:
     settings:
       base:
         ENABLE_BITCODE: false
+        OTHER_LDFLAGS: ["$(inherited)", "-ldns_sd"]
         ARCHS: $(ARCHS_STANDARD)
         LIBRARY_SEARCH_PATHS[arch=x86_64]: $(inherited) $(PROJECT_DIR)/Externals/x86_64/$(CONFIGURATION) $(SDKROOT)/usr/lib/swift $(TOOLCHAIN_DIR)/usr/lib/swift/$(PLATFORM_NAME) $(TOOLCHAIN_DIR)/usr/lib/swift-5.0/$(PLATFORM_NAME)
         LIBRARY_SEARCH_PATHS[arch=arm64]: $(inherited) $(PROJECT_DIR)/Externals/arm64/$(CONFIGURATION) $(SDKROOT)/usr/lib/swift $(TOOLCHAIN_DIR)/usr/lib/swift/$(PLATFORM_NAME) $(TOOLCHAIN_DIR)/usr/lib/swift-5.0/$(PLATFORM_NAME)

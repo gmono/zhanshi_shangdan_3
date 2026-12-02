@@ -1,6 +1,6 @@
 [package]
 name = "tauronic"
-version = "0.2.19"
+version = "0.2.20"
 default-run = "tauronic"
 description = "展厅双端地图"
 edition = "2021"

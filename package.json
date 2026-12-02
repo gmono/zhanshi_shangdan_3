@@ -1,7 +1,7 @@
 {
   "name": "exhibition-map",
   "private": true,
-  "version": "0.2.19",
+  "version": "0.2.20",
   "type": "module",
   "description": "基于 Tauronic 的展厅双端地图",
   "author": {
@@ -23,6 +23,8 @@
     "relay": "node --env-file-if-exists=.env server/index.mjs",
     "test": "vitest run && node --test tests/*.test.mjs",
     "artifacts:collect": "node scripts/collect-artifacts.mjs",
+    "manual:assets": "node scripts/capture-customer-manual.mjs && python3 scripts/annotate-customer-manual.py",
+    "manual:docx": "python3 scripts/build-customer-manual.py",
     "lint": "eslint src --ext .ts,.tsx --max-warnings 0",
     "tiles:serve": "node scripts/zoomify-http.mjs"
   },

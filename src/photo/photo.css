@@ -16,6 +16,8 @@
 .photo-editor > .photo-display { position: relative; grid-row: 2; min-height: 0; }
 .photo-editor-library { padding: 0 24px 10px; border-top: 1px solid rgba(255,255,255,.12); background: rgba(31,35,38,.7); }
 .photo-editor-library-heading { display: flex; align-items: center; justify-content: space-between; min-height: 40px; color: #c9cece; font-size: 14px; }
+.photo-editor-actions { display: flex; align-items: center; gap: 8px; }
+.photo-print-status { margin: 5px 0 0; color: #c9cece; font-size: 13px; line-height: 1.5; }
 .photo-editor-backgrounds { display: flex; align-items: stretch; gap: 10px; overflow-x: auto; padding: 3px 3px 8px; touch-action: pan-x; }
 .photo-background-card { position: relative; flex: 0 0 128px; border: 1px solid rgba(255,255,255,.2); border-radius: 10px; overflow: hidden; background: rgba(255,255,255,.04); }
 .photo-background-card.is-selected { border-color: #f2f4f3; box-shadow: 0 0 0 1px #f2f4f3; }

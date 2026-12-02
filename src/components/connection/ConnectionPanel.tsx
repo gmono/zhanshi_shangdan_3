@@ -4,6 +4,7 @@ import { radioOutline } from 'ionicons/icons';
 import { invoke, isTauri } from '@tauri-apps/api/core';
 import { CameraSettings } from './CameraSettings';
 import { BaiduCloudSettings } from './BaiduCloudSettings';
+import { PrinterSettings } from './PrinterSettings';
 import type { Connection, DiscoveredDisplay } from '../../sync/useSync';
 
 interface Props {
@@ -16,7 +17,7 @@ interface Props {
 }
 
 export function ConnectionPanel({ value, onSave, status, displays, error, homePath }: Props) {
-  const [tab, setTab] = useState<'connection' | 'camera' | 'baidu'>('connection');
+  const [tab, setTab] = useState<'connection' | 'camera' | 'baidu' | 'printer'>('connection');
   const [ip, setIp] = useState(value.ip);
   const [discovering, setDiscovering] = useState(false);
   const [searching, setSearching] = useState(false);
@@ -44,11 +45,12 @@ export function ConnectionPanel({ value, onSave, status, displays, error, homePa
       <IonContent className="settings-content">
         <div className="settings-tab-bar"><IonSegment className="settings-tabs" value={tab} onIonChange={event => {
           const next = event.detail.value;
-          if (next === 'connection' || next === 'camera' || next === 'baidu') setTab(next);
+          if (next === 'connection' || next === 'camera' || next === 'baidu' || next === 'printer') setTab(next);
         }} aria-label="设置分类">
           <IonSegmentButton value="connection"><IonLabel>大屏连接</IonLabel></IonSegmentButton>
           <IonSegmentButton value="camera"><IonLabel>摄像头</IonLabel></IonSegmentButton>
           <IonSegmentButton value="baidu"><IonLabel>百度云</IonLabel></IonSegmentButton>
+          <IonSegmentButton value="printer"><IonLabel>打印机</IonLabel></IonSegmentButton>
         </IonSegment></div>
         {tab === 'connection' && <form onSubmit={submit}>
           <IonList inset className="settings-list">
@@ -71,6 +73,7 @@ export function ConnectionPanel({ value, onSave, status, displays, error, homePa
         </form>}
         {tab === 'camera' && <CameraSettings host={value.ip} />}
         {tab === 'baidu' && <BaiduCloudSettings />}
+        {tab === 'printer' && <PrinterSettings />}
         <IonModal isOpen={discovering} onDidDismiss={() => setDiscovering(false)}>
           <IonHeader><IonToolbar><IonTitle>搜索 Windows 大屏</IonTitle><IonButtons slot="end"><IonButton onClick={() => setDiscovering(false)}>关闭</IonButton></IonButtons></IonToolbar></IonHeader>
           <IonContent><IonList inset>{devices.length ? devices.map(device => <IonItem button key={device.ip} onClick={() => { setIp(device.ip); setDiscovering(false); }}><IonLabel><h2>{device.name}</h2><p>{device.ip}</p></IonLabel></IonItem>) : <IonItem><IonLabel>{isTauri() ? (searching ? '正在搜索局域网设备…' : '没有发现 Windows 大屏') : '网页调试不支持局域网搜索，请输入 IPv4 地址'}</IonLabel></IonItem>}</IonList></IonContent>

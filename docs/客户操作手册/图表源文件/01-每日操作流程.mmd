@@ -1,0 +1,16 @@
+flowchart LR
+  subgraph setup[首次设置]
+    direction TB
+    A[Windows 打开 App] --> B[大屏连接<br/>搜索 · 选择 · 保存]
+    B --> C[摄像头<br/>注册 · 搜索 · 测试 · 保存]
+    C --> D[百度云<br/>导入 · 测试 · 保存]
+    D --> E[打印机<br/>搜索 · 测试 · 保存]
+  end
+  subgraph daily[日常拍照打印]
+    direction TB
+    F[首页点「拍照」] --> G[看大屏构图<br/>滑动调整镜头]
+    G --> H[点圆形快门]
+    H --> I[自动进入编辑<br/>选择或导入背景]
+    I --> J[确认打印一份<br/>看任务状态 · 检查出纸]
+  end
+  setup --> daily

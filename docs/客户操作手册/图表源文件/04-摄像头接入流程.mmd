@@ -1,0 +1,15 @@
+flowchart TB
+  subgraph windows[① 连接大屏]
+    direction LR
+    A[大屏连接<br/>搜索或填 Windows IP → 保存] --> B[切到「摄像头」<br/>查看平台地址、端口、ID、域]
+  end
+  subgraph camera[② 摄像头注册]
+    direction LR
+    C[启用 GB28181<br/>填写上一步的平台资料] --> D[填写设备与通道资料<br/>保存 → 等待向平台注册]
+  end
+  subgraph ipad[③ iPad启用]
+    direction LR
+    E[搜索已注册摄像头] --> F[选择 → 测试连接<br/>保存摄像头配置] --> G[首页点「拍照」<br/>观察 Windows 实时画面]
+  end
+  windows --> camera
+  camera --> ipad

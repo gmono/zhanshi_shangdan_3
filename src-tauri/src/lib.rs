@@ -1,6 +1,11 @@
 mod relay;
 mod baidu_cloud;
 mod baidu_cloud_commands;
+mod printer;
+mod printer_commands;
+mod printer_ipp;
+mod printer_photo;
+mod printer_jobs;
 #[cfg(not(target_os="ios"))]
 mod tile_server;
 #[cfg(not(target_os="ios"))]
@@ -124,6 +129,7 @@ pub fn run() {
     tauri::Builder::default()
         .manage(Arc::new(relay::RelayHandle::default()))
         .manage(baidu_cloud::BaiduCloudService::default())
+        .manage(printer_commands::PrinterService::default())
         .plugin(tauri_plugin_os::init())
         .setup(|_app| {
             #[cfg(not(target_os="ios"))]
@@ -151,7 +157,10 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![start_sync_relay, stop_sync_relay, discover_displays, set_display_fullscreen, exit_tablet, camera_attach,
             baidu_cloud_commands::baidu_cloud_get_config, baidu_cloud_commands::baidu_cloud_test_config,
-            baidu_cloud_commands::baidu_cloud_save_config, baidu_cloud_commands::baidu_cloud_segment_photo])
+            baidu_cloud_commands::baidu_cloud_save_config, baidu_cloud_commands::baidu_cloud_segment_photo,
+            printer_commands::printer_get_config, printer_commands::printer_discover,
+            printer_commands::printer_test_connection, printer_commands::printer_save_config,
+            printer_commands::printer_print_photo, printer_commands::printer_get_job])
         .run(tauri::generate_context!())
         .expect("展厅地图启动失败");
 }

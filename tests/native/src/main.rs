@@ -5,6 +5,18 @@ mod map_assets;
 mod tile_server;
 #[path = "../../../src-tauri/src/relay.rs"]
 mod relay;
+#[cfg(test)]
+#[path = "../../../src-tauri/src/printer.rs"]
+mod printer;
+#[cfg(test)]
+#[path = "../../../src-tauri/src/printer_ipp.rs"]
+mod printer_ipp;
+#[cfg(test)]
+#[path = "../../../src-tauri/src/printer_photo.rs"]
+mod printer_photo;
+#[cfg(test)]
+#[path = "../../../src-tauri/src/printer_jobs.rs"]
+mod printer_jobs;
 
 #[tokio::main]
 async fn main() {

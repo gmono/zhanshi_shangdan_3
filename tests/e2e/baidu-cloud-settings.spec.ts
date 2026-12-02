@@ -6,7 +6,7 @@ test('设置分类页签容纳百度云，JSON 导入不激活或持久化密钥
   page.on('request', request => { if (request.url().includes('aip.baidubce.com')) cloudRequests.push(request.url()); });
   await page.setViewportSize({ width: 1194, height: 834 });
   await page.goto('/settings?role=controller');
-  await expect(page.locator('.settings-tabs ion-segment-button')).toHaveCount(3);
+  await expect(page.locator('.settings-tabs ion-segment-button')).toHaveCount(4);
   await expect(page.locator('.baidu-cloud-settings')).toHaveCount(0);
   await expect(page.locator('.camera-settings-section')).toHaveCount(0);
   await page.locator('ion-segment-button[value="baidu"]').click();

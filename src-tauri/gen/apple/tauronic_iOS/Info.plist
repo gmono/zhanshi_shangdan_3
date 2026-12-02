@@ -17,13 +17,18 @@
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>0.2.19</string>
+	<string>0.2.20</string>
 	<key>CFBundleVersion</key>
-	<string>0.2.19</string>
+	<string>0.2.20</string>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>用于连接展厅大屏，同步地图视角和三图分割线。</string>
+	<string>用于搜索并连接展厅大屏、摄像头及局域网打印机。</string>
+	<key>NSBonjourServices</key>
+	<array>
+		<string>_ipp._tcp</string>
+		<string>_ipps._tcp</string>
+	</array>
 	<key>NSAppTransportSecurity</key>
 	<dict>
 		<key>NSAllowsLocalNetworking</key>
