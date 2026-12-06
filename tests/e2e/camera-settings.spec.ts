@@ -37,9 +37,12 @@ test('摄像头配置必须先测试成功再由保存按钮提交', async ({ pa
   const settings = page.getByRole('region', { name: '摄像头设置' });
   await settings.locator('ion-select').filter({ hasText: '接入方式' }).click();
   await page.getByRole('radio', { name: 'GB28181', exact: true }).click();
+  await expect(page.locator('ion-popover')).not.toBeVisible();
   await settings.getByRole('textbox', { name: '摄像头地址', exact: true }).fill('192.168.1.50');
   await settings.getByRole('spinbutton', { name: 'SIP 端口', exact: true }).fill('5060');
   await settings.getByRole('textbox', { name: 'GB28181 密码', exact: true }).fill('12345678');
+  await expect(settings.getByRole('textbox', { name: '摄像头地址', exact: true })).toHaveValue('192.168.1.50');
+  await expect(settings.getByRole('textbox', { name: 'GB28181 密码', exact: true })).toHaveValue('12345678');
   const save = settings.getByRole('button', { name: '保存摄像头配置', exact: true });
   await expect(save).toBeDisabled();
   await settings.getByRole('button', { name: '测试连接', exact: true }).click();

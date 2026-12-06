@@ -132,6 +132,7 @@ public sealed class CameraWorkflowTests(CameraFixture fixture)
             await Expect(modal.GetByText("前门摄像头", new() { Exact = true })).ToBeVisibleAsync(new() { Timeout = 15000 });
             await Expect(modal.GetByText("大厅摄像头", new() { Exact = true })).ToBeVisibleAsync();
             await modal.GetByText("大厅摄像头", new() { Exact = true }).ClickAsync();
+            await Expect(modal).Not.ToBeVisibleAsync();
             await Expect(settings.GetByRole(AriaRole.Textbox, new() { Name = "摄像头地址", Exact = true })).ToHaveValueAsync("127.0.0.1");
             Assert.Equal(before, (await fixture.Get("/camera/config")).ToJsonString());
             await Expect(settings.GetByRole(AriaRole.Button, new() { Name = "保存摄像头配置", Exact = true })).ToBeDisabledAsync();
@@ -147,6 +148,7 @@ public sealed class CameraWorkflowTests(CameraFixture fixture)
                 await Expect(settings.GetByRole(AriaRole.Status)).ToHaveTextAsync("连接成功", new() { Timeout = 40000 });
                 await settings.Locator("ion-select").Filter(new() { HasText = "视频通道" }).ClickAsync();
                 await page.GetByRole(AriaRole.Radio, new() { Name = "second", Exact = true }).ClickAsync();
+                await Expect(page.Locator("ion-popover")).Not.ToBeVisibleAsync();
                 var save = settings.GetByRole(AriaRole.Button, new() { Name = "保存摄像头配置", Exact = true });
                 await Expect(save).ToBeDisabledAsync();
                 await settings.GetByRole(AriaRole.Button, new() { Name = "测试连接", Exact = true }).ClickAsync();
