@@ -134,6 +134,28 @@ public sealed class CameraWorkflowTests(CameraFixture fixture)
             await Expect(settings.GetByRole(AriaRole.Textbox, new() { Name = "摄像头地址", Exact = true })).ToHaveValueAsync("127.0.0.1");
             Assert.Equal(before, (await fixture.Get("/camera/config")).ToJsonString());
             await Expect(settings.GetByRole(AriaRole.Button, new() { Name = "保存摄像头配置", Exact = true })).ToBeDisabledAsync();
+            if (width == 1194)
+            {
+                await settings.GetByRole(AriaRole.Textbox, new() { Name = "用户名", Exact = true }).FillAsync(VirtualCamera.Username);
+                await settings.GetByLabel("密码", new() { Exact = true }).FillAsync("wrong");
+                await settings.GetByRole(AriaRole.Button, new() { Name = "测试连接", Exact = true }).ClickAsync();
+                await Expect(settings.GetByRole(AriaRole.Alert)).ToContainTextAsync("密码");
+                Assert.Equal(before, (await fixture.Get("/camera/config")).ToJsonString());
+                await settings.GetByLabel("密码", new() { Exact = true }).FillAsync(VirtualCamera.Password);
+                await settings.GetByRole(AriaRole.Button, new() { Name = "测试连接", Exact = true }).ClickAsync();
+                await Expect(settings.GetByRole(AriaRole.Status)).ToHaveTextAsync("连接成功", new() { Timeout = 40000 });
+                await settings.Locator("ion-select").Filter(new() { HasText = "视频通道" }).ClickAsync();
+                await page.GetByRole(AriaRole.Radio, new() { Name = "second", Exact = true }).ClickAsync();
+                var save = settings.GetByRole(AriaRole.Button, new() { Name = "保存摄像头配置", Exact = true });
+                await Expect(save).ToBeDisabledAsync();
+                await settings.GetByRole(AriaRole.Button, new() { Name = "测试连接", Exact = true }).ClickAsync();
+                await Expect(settings.GetByRole(AriaRole.Status)).ToHaveTextAsync("连接成功", new() { Timeout = 40000 });
+                Assert.Equal(before, (await fixture.Get("/camera/config")).ToJsonString());
+                await save.ClickAsync();
+                await Expect(settings.GetByRole(AriaRole.Status)).ToHaveTextAsync("已保存");
+                Assert.Equal("second", (string?)(await fixture.Get("/camera/config"))["config"]!["profileToken"]);
+                await CameraFixture.Eventually(async () => (bool)(await fixture.Get("/camera/status"))["streaming"]!, "界面保存后真实出帧");
+            }
             Assert.Empty(errors);
         }
         catch { await page.ScreenshotAsync(new() { Path = Path.Combine(fixture.Report, $"settings-{width}-failed.png") }); throw; }

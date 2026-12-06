@@ -218,7 +218,7 @@ pub fn prepare_with_progress(root:&Path,cache:&Path,vips:&Path,report:&dyn Fn(Va
         let stdout_path=cache.join(format!(".{folder}-stdout.log"));
         command.stderr(Stdio::from(fs::File::create(&stderr_path).map_err(|e|e.to_string())?));
         command.stdout(Stdio::from(fs::File::create(&stdout_path).map_err(|e|e.to_string())?));
-        notify("processing","正在解码原图并生成显示瓦片，原图保持不变");
+        notify("processing","正在处理图片");
         let mut child=command.spawn().map_err(|e|format!("无法启动图片处理器\n原图：{}\n处理器：{}\n系统错误：{e}",source.path.display(),vips.display()))?;
         // 子进程退出直接唤醒处理线程，不再 try_wait + sleep 轮询退出状态。
         let status=std::thread::scope(|scope| {
@@ -227,7 +227,7 @@ pub fn prepare_with_progress(root:&Path,cache:&Path,vips:&Path,report:&dyn Fn(Va
             loop {
                 match completion.recv_timeout(Duration::from_millis(250)) {
                     Ok(result)=>break result.map_err(|e|format!("读取图片处理进程状态失败：{e}")),
-                    Err(std::sync::mpsc::RecvTimeoutError::Timeout)=>notify("processing","正在解码原图并生成显示瓦片，原图保持不变"),
+                    Err(std::sync::mpsc::RecvTimeoutError::Timeout)=>notify("processing","正在处理图片"),
                     Err(error)=>break Err(format!("图片处理退出通知中断：{error}")),
                 }
             }
@@ -235,7 +235,7 @@ pub fn prepare_with_progress(root:&Path,cache:&Path,vips:&Path,report:&dyn Fn(Va
         if !status.success() {
             return Err(format!("图片处理失败\n原图：{}\n处理器：{}\n退出状态：{status}\n错误输出：\n{}\n标准输出：\n{}",source.path.display(),vips.display(),fs::read_to_string(&stderr_path).unwrap_or_default(),fs::read_to_string(&stdout_path).unwrap_or_default()));
         }
-        notify("validating","切片已生成，正在验证尺寸并保存缓存");
+        notify("validating","正在检查图片");
         let xml = fs::read_to_string(pending.join("ImageProperties.xml")).map_err(|e| e.to_string())?;
         let dimensions=(size(&xml,"WIDTH")?,size(&xml,"HEIGHT")?);
         if source_stamp(&source.path)?!=stamp {return Err(format!("处理期间原图发生变化，请重启后重试：{}",source.path.display()));}

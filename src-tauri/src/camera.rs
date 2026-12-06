@@ -604,7 +604,7 @@ async fn onvif_control(config: &CameraConfig, axis: &str, action: &str, speed: u
 fn rtsp_command(config: &CameraConfig) -> Result<ProcessCommand, String> {
     let url = onvif::stream_url(config)?;
     let mut command = config.ffmpeg_command().map_err(|_| "找不到摄像头视频组件")?;
-    command.args(["-hide_banner", "-loglevel", "error", "-nostdin", "-rtsp_transport", "tcp", "-rw_timeout", "5000000", "-i", &url, "-an"]);
+    command.args(["-hide_banner", "-loglevel", "error", "-nostdin", "-rtsp_transport", "tcp", "-timeout", "5000000", "-i", &url, "-an"]);
     // 不将 FFmpeg stderr 转给客户或日志，避免其 URL 中含设备密码。
     command.stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::null());
     Ok(command)
