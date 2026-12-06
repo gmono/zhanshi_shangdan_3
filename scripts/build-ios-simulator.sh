@@ -33,7 +33,7 @@ if (!source.includes('SDKROOT = iphoneos;')) throw Error('未找到真机 SDK �
 fs.writeFileSync(file, source.replaceAll('SDKROOT = iphoneos;', 'SDKROOT = iphonesimulator;'));
 NODE
 xcodebuild -showBuildSettings -sdk iphonesimulator -workspace "$root/src-tauri/gen/apple/tauronic.xcodeproj/project.xcworkspace" -scheme tauronic_iOS > "$report/build-settings.txt"
-xcodebuild -showdestinations -workspace "$root/src-tauri/gen/apple/tauronic.xcodeproj/project.xcworkspace" -scheme tauronic_iOS > "$report/destinations.txt"
+xcodebuild -showdestinations -sdk iphonesimulator -workspace "$root/src-tauri/gen/apple/tauronic.xcodeproj/project.xcworkspace" -scheme tauronic_iOS > "$report/destinations.txt"
 if ! grep -Fq "$device" "$report/destinations.txt"; then
   cat "$report/destinations.txt"
   echo 'Xcode 未列出固定 iPad 模拟器目的端' >&2
