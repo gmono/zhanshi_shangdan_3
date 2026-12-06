@@ -91,6 +91,7 @@ public sealed class CameraWorkflowTests(CameraFixture fixture)
             await Expect(page.GetByRole(AriaRole.Alert)).ToContainTextAsync("照片处理服务不可用");
             await page.GetByRole(AriaRole.Button, new() { Name = "返回拍照", Exact = true }).ClickAsync();
             await page.Locator("ion-alert:visible button").Filter(new() { HasText = "继续编辑" }).ClickAsync();
+            await Expect(page.Locator("ion-alert:visible")).ToHaveCountAsync(0);
             await Expect(page.Locator(".photo-editor-stage")).ToBeVisibleAsync();
             await page.GetByRole(AriaRole.Button, new() { Name = "返回拍照", Exact = true }).ClickAsync();
             await page.Locator("ion-alert:visible button").Filter(new() { HasText = "放弃照片" }).ClickAsync();
