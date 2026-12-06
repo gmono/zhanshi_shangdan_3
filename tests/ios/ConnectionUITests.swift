@@ -15,7 +15,8 @@ final class ConnectionUITests: XCTestCase {
         }
         app.launch()
         let landscape = expectation(for: NSPredicate { _, _ in
-            app.frame.width > app.frame.height
+            let window = app.windows.firstMatch
+            return window.exists && window.frame.width > window.frame.height
         }, evaluatedWith: app)
         XCTAssertEqual(XCTWaiter.wait(for: [landscape], timeout: 20), .completed, "应用未进入横屏")
         let exitButton = app.buttons["退出"]
@@ -94,7 +95,17 @@ final class ConnectionUITests: XCTestCase {
     }
 
     private func appFrameContains(_ element: XCUIElement) -> Bool {
-        XCUIApplication(bundleIdentifier: "com.tauronic.kit").frame.contains(element.frame)
+        XCUIApplication(bundleIdentifier: "com.tauronic.kit").windows.firstMatch.frame.contains(element.frame)
+    }
+
+    override func tearDownWithError() throws {
+        if let run = testRun, run.failureCount > 0 {
+            let attachment = XCTAttachment(string: XCUIApplication(bundleIdentifier: "com.tauronic.kit").debugDescription)
+            attachment.name = "失败时的窗口与控件坐标"
+            attachment.lifetime = .keepAlways
+            add(attachment)
+        }
+        try super.tearDownWithError()
     }
 
     private func capture(_ app: XCUIApplication, _ name: String) {
