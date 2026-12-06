@@ -32,11 +32,15 @@ const source = fs.readFileSync(file, 'utf8');
 if (!source.includes('SDKROOT = iphoneos;')) throw Error('未找到真机 SDK 配置，拒绝盲目修改工程');
 fs.writeFileSync(file, source.replaceAll('SDKROOT = iphoneos;', 'SDKROOT = iphonesimulator;'));
 NODE
-xcodebuild -showBuildSettings -sdk iphonesimulator -workspace "$root/src-tauri/gen/apple/tauronic.xcodeproj/project.xcworkspace" -scheme tauronic_iOS > "$report/build-settings.txt"
-xcodebuild -showdestinations -sdk iphonesimulator -workspace "$root/src-tauri/gen/apple/tauronic.xcodeproj/project.xcworkspace" -scheme tauronic_iOS > "$report/destinations.txt"
-if ! grep -Fq "$device" "$report/destinations.txt"; then
-  cat "$report/destinations.txt"
-  echo 'Xcode 未列出固定 iPad 模拟器目的端' >&2
+# Xcode 的无目的端枚举可能只返回通用占位符；直接解析已启动的固定设备，
+# 由 Xcode 等待并验证该设备，而不是根据一次枚举输出判断设备不可用。
+xcodebuild -showBuildSettings -sdk iphonesimulator \
+  -destination "platform=iOS Simulator,id=$device" -destination-timeout 60 \
+  -workspace "$root/src-tauri/gen/apple/tauronic.xcodeproj/project.xcworkspace" \
+  -scheme tauronic_iOS > "$report/build-settings.txt"
+if ! grep -Eq "^[[:space:]]*TARGET_DEVICE_IDENTIFIER = $device$" "$report/build-settings.txt"; then
+  cat "$report/build-settings.txt"
+  echo 'Xcode 未解析到固定 iPad 模拟器目的端' >&2
   exit 1
 fi
 if [[ "${1:-}" == --prepare-only ]]; then exit 0; fi
