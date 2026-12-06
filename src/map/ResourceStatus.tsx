@@ -9,16 +9,15 @@ export function ResourceStatus({ message, progress }: { message: string; progres
       {progress && <>
         {progress.total > 0 ? <label>已完成 {progress.completed} / {progress.total} 张原图（{Math.floor(progress.completed / progress.total * 100)}%）
           <progress max={progress.total} value={progress.completed} aria-label="地图准备进度" />
-        </label> : <p>尚未完成原图数量统计。</p>}
+        </label> : null}
         <p>已耗时 {(progress.elapsedMs / 1000).toFixed(1)} 秒{progress.currentFile ? ` · 当前文件：${progress.currentFile}` : ''}</p>
-        {progress.phase === 'processing' && <p>当前文件正在处理中，完成后更新总进度。</p>}
         {progress.sourcePath && <p className="resource-path">原图路径：{progress.sourcePath}</p>}
       </>}
       {(failed || !progress) && <pre className="resource-error">{progress?.error || message}</pre>}
       {failed && <>
         {progress.processorPath && <p className="resource-path">图片处理器：{progress.processorPath}</p>}
         {progress.logPath && <p className="resource-path">错误记录：{progress.logPath}</p>}
-        <p>请根据上面的具体错误检查资源或连接。修复后程序会自动重试。</p>
+        <p>等待重试</p>
       </>}
     </section>
   </div>;

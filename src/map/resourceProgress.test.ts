@@ -13,11 +13,13 @@ it('delay(0) 将运行权交还事件循环',async()=>{
 it('准备界面显示进度、当前文件和耗时',()=>{
   const html=renderToStaticMarkup(createElement(ResourceStatus,{message:'',progress}));
   expect(html).toContain('已完成 3 / 11');expect(html).toContain('图1.jpg');expect(html).toContain('2.4');expect(html).toContain('<progress');
+  expect(html).not.toContain('完成后更新总进度');
 });
 it('错误界面完整显示错误、处理器和日志路径',()=>{
   const error={...progress,phase:'error',error:'退出码 1\n无法解码：unexpected end of file',processorPath:'C:\\tools\\vips.exe',logPath:'C:\\地图资源\\.cache\\资源处理记录.txt'};
   const html=renderToStaticMarkup(createElement(ResourceStatus,{message:'',progress:error}));
-  for(const text of ['地图准备失败','退出码 1','unexpected end of file','vips.exe','资源处理记录.txt','自动重试'])expect(html).toContain(text);
+  for(const text of ['地图准备失败','退出码 1','unexpected end of file','vips.exe','资源处理记录.txt','等待重试'])expect(html).toContain(text);
+  expect(html).not.toContain('请根据上面的');
 });
 it('拒绝非法进度数值',()=>{
   expect(parseProgress({...progress,completed:12})).toBeNull();expect(parseProgress({...progress,elapsedMs:-1})).toBeNull();expect(parseProgress(progress)).toEqual(progress);

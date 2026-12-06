@@ -8,7 +8,7 @@ on:
 jobs:
   camera-e2e:
     name: 真实摄像头协议与平板界面 xUnit E2E
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 25
     env:
       DOTNET_CLI_HOME: ${{ github.workspace }}/tmp/dotnet-e2e/cli

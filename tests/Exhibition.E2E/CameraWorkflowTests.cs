@@ -54,11 +54,50 @@ public sealed class CameraWorkflowTests(CameraFixture fixture)
         Assert.Contains("ContinuousMove", fixture.Device.Operations); Assert.Contains("Move", fixture.Device.Operations); Assert.Contains("Stop", fixture.Device.Operations);
         var savedConfig = await fixture.Get("/camera/config"); Assert.Equal("", (string?)savedConfig["config"]!["password"]);
         Assert.DoesNotContain(VirtualCamera.Password, savedConfig.ToJsonString());
-        fixture.Device.DisconnectStreams();
-        await CameraFixture.Eventually(async () => !(bool)(await fixture.Get("/camera/status"))["streaming"]!, "断线状态与帧过期");
-        using (var capture = await fixture.Api.PostAsJsonAsync("/camera/capture", new { })) Assert.Equal(HttpStatusCode.ServiceUnavailable, capture.StatusCode);
-        fixture.Device.Online = true;
-        await CameraFixture.Eventually(async () => (bool)(await fixture.Get("/camera/status"))["streaming"]!, "设备恢复后重新解码", 30);
+        var context = await fixture.Browser.NewContextAsync(new() { ViewportSize = new() { Width = 1194, Height = 834 }, HasTouch = true });
+        await context.Tracing.StartAsync(new() { Screenshots = true, Snapshots = true });
+        var page = await context.NewPageAsync();
+        try
+        {
+            await page.AddInitScriptAsync("localStorage.setItem('exhibition-connection-v2',JSON.stringify({ip:'127.0.0.1'}))");
+            await page.GotoAsync(fixture.Origin + "/camera?role=controller");
+            await Expect(page.Locator(".camera-remote-link")).ToHaveTextAsync("已连接");
+            var pad = page.Locator(".camera-remote-pad");
+            var moves = fixture.Device.Operations.Count(operation => operation == "ContinuousMove");
+            await pad.FocusAsync(); await page.Keyboard.DownAsync("ArrowRight");
+            await CameraFixture.Eventually(() => Task.FromResult(fixture.Device.Operations.Count(operation => operation == "ContinuousMove") > moves), "界面变倍指令到达真实协议设备");
+            var stops = fixture.Device.Operations.Count(operation => operation == "Stop");
+            await page.Keyboard.UpAsync("ArrowRight");
+            await CameraFixture.Eventually(() => Task.FromResult(fixture.Device.Operations.Count(operation => operation == "Stop") > stops), "松开后设备停止");
+            moves = fixture.Device.Operations.Count(operation => operation == "Move");
+            await page.Keyboard.DownAsync("ArrowUp");
+            await CameraFixture.Eventually(() => Task.FromResult(fixture.Device.Operations.Count(operation => operation == "Move") > moves), "界面焦点指令到达真实协议设备");
+            stops = fixture.Device.Operations.Count(operation => operation == "Stop");
+            await page.GetByRole(AriaRole.Heading, new() { Name = "拍照", Exact = true }).ClickAsync();
+            await page.Keyboard.UpAsync("ArrowUp");
+            await CameraFixture.Eventually(() => Task.FromResult(fixture.Device.Operations.Count(operation => operation == "Stop") > stops), "遥控区失焦停止");
+            fixture.Device.DisconnectStreams();
+            await CameraFixture.Eventually(async () => !(bool)(await fixture.Get("/camera/status"))["streaming"]!, "断线状态与帧过期");
+            await Expect(page.Locator(".camera-remote-link")).Not.ToHaveTextAsync("已连接");
+            using (var capture = await fixture.Api.PostAsJsonAsync("/camera/capture", new { })) Assert.Equal(HttpStatusCode.ServiceUnavailable, capture.StatusCode);
+            fixture.Device.Online = true;
+            await CameraFixture.Eventually(async () => (bool)(await fixture.Get("/camera/status"))["streaming"]!, "设备恢复后重新解码", 30);
+            await Expect(page.Locator(".camera-remote-link")).ToHaveTextAsync("已连接");
+            await page.GetByRole(AriaRole.Button, new() { Name = "拍照", Exact = true }).ClickAsync();
+            await Expect(page.GetByRole(AriaRole.Main, new() { Name = "照片编辑", Exact = true })).ToBeVisibleAsync();
+            await Expect(page.Locator(".photo-editor-stage img")).ToBeVisibleAsync();
+            await CameraFixture.Eventually(async () => await page.Locator(".photo-editor-stage img").EvaluateAsync<int>("image => image.naturalWidth") == 320, "真实拍照进入编辑页");
+            // 浏览器不调用原生云服务；保留真实失败，不能用演示前景冒充云处理通过。
+            await Expect(page.GetByRole(AriaRole.Alert)).ToContainTextAsync("照片处理服务不可用");
+            await page.GetByRole(AriaRole.Button, new() { Name = "返回拍照", Exact = true }).ClickAsync();
+            await page.Locator("ion-alert:visible button").Filter(new() { HasText = "继续编辑" }).ClickAsync();
+            await Expect(page.Locator(".photo-editor-stage")).ToBeVisibleAsync();
+            await page.GetByRole(AriaRole.Button, new() { Name = "返回拍照", Exact = true }).ClickAsync();
+            await page.Locator("ion-alert:visible button").Filter(new() { HasText = "放弃照片" }).ClickAsync();
+            await Expect(page.Locator(".camera-remote")).ToBeVisibleAsync();
+        }
+        catch { await page.ScreenshotAsync(new() { Path = Path.Combine(fixture.Report, "camera-workflow-failed.png") }); throw; }
+        finally { await context.Tracing.StopAsync(new() { Path = Path.Combine(fixture.Report, "camera-workflow-trace.zip") }); await context.CloseAsync(); }
     }
 
     [Theory(DisplayName = "平板设置无自述、主操作完整可见，搜索结果可选择且不自动保存")]
