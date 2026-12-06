@@ -159,7 +159,8 @@ def main():
     markdown_output = args.output.parent / "客户操作手册.md"
     if args.source.resolve() != markdown_output.resolve():
         shutil.copyfile(args.source, markdown_output)
-    reader_note = f"# 客户操作手册\n\n适用软件版本：{version}。\n\n请直接打开「客户操作手册.docx」。流程图、示意图和操作截图已全部嵌入，可单独发送这个 Word 文件，无需安装 Mermaid。\n\n「客户操作手册.md」保留可编辑正文和 Mermaid 代码；「图表」提供 PNG/SVG；「图表源文件」保留 Mermaid 源文件；「截图」包含黄色编号标注和未标注原图。设备名称、地址、ID、人物与背景为操作示意，现场以实际部署资料为准。\n\n连接操作均从 iPad 的「设置」进入；首次使用建议先读设备连接示意图，再依次完成 Windows、摄像头、百度云及打印机配置。\n"
+    reader_note = f"# 客户操作手册\n\n适用软件版本：{version}。\n\n请直接打开「客户操作手册.docx」。流程图、示意图和操作截图已全部嵌入，可单独发送这个 Word 文件，无需安装 Mermaid。\n\n「客户操作手册.md」保留可编辑正文和 Mermaid 代码；「图表」提供 PNG/SVG；「图表源文件」保留 Mermaid 源文件；「截图」包含黄色编号标注和未标注原图。设备名称、地址、ID、人物与背景为操作示意，现场以实际部署资料为准。\n\n连接操作均从 iPad 的「设置」进入；首次使用建议先读设备连接示意图，再依次完成 Windows、摄像头、云服务及打印机配置。\n"
+    reader_note += "\n本次修订适用于地址旁直接搜索、设备自动识别协议及「云服务配置」页签的修复版，摄像头页面不显示协议选择器。ONVIF 可主动搜索，无需向本 App 注册；首次需启用设备服务、准备账号、测试并保存，具体条件见第 4 节。技术参数在「高级设置」。旧版仅有 GB28181 注册流程时，请先更新软件。更新手册不代表已更新安装包。\n"
     (args.output.parent / "阅读说明.md").write_text(reader_note, encoding="utf-8")
     files = [{"文件": str(path.relative_to(args.output.parent)), "字节数": path.stat().st_size, "sha256": hashlib.sha256(path.read_bytes()).hexdigest()} for path in sorted(args.output.parent.rglob("*")) if path.is_file() and path.name != "手册清单.json"]
     manifest = {"版本": version, "Word文件": args.output.name, "插图数": len(media), "Word校验": hashlib.sha256(args.output.read_bytes()).hexdigest(), "图表说明": "Word已嵌入Mermaid渲染图、示意图及操作截图，设备与照片为操作示意", "文件": files}

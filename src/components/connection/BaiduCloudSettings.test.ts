@@ -28,7 +28,7 @@ function api(): BaiduCloudApi {
 async function importJson(text: string) {
   const file = new File([text], 'baidu-cloud.json', { type: 'application/json' });
   Object.defineProperty(file, 'text', { value: () => Promise.resolve(text) });
-  fireEvent.change(screen.getByLabelText('选择百度云 JSON 配置文件'), { target: { files: [file] } });
+  fireEvent.change(screen.getByLabelText('选择云服务 JSON 配置文件'), { target: { files: [file] } });
   await screen.findByText('已导入，待保存');
 }
 

@@ -56,7 +56,7 @@ export function ConnectionPanel({ value, onSave, status, displays, error, homePa
         }} aria-label="设置分类">
           <IonSegmentButton value="connection"><IonLabel>大屏连接</IonLabel></IonSegmentButton>
           <IonSegmentButton value="camera"><IonLabel>摄像头</IonLabel></IonSegmentButton>
-          <IonSegmentButton value="baidu"><IonLabel>百度云</IonLabel></IonSegmentButton>
+          <IonSegmentButton value="baidu"><IonLabel>云服务配置</IonLabel></IonSegmentButton>
           <IonSegmentButton value="printer"><IonLabel>打印机</IonLabel></IonSegmentButton>
         </IonSegment></div>
         {tab === 'connection' && <form onSubmit={submit}>

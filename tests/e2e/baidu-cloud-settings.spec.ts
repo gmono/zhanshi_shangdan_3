@@ -10,7 +10,7 @@ test('设置分类页签容纳百度云，JSON 导入不激活或持久化密钥
   await expect(page.locator('.baidu-cloud-settings')).toHaveCount(0);
   await expect(page.locator('.camera-settings-section')).toHaveCount(0);
   await page.locator('ion-segment-button[value="baidu"]').click();
-  const settings = page.getByRole('region', { name: '百度云配置' });
+  const settings = page.getByRole('region', { name: '云服务配置' });
   await expect(settings).toBeVisible();
   await expect(page.locator('form:visible, .camera-settings-section:visible')).toHaveCount(0);
   await settings.locator('input[type="file"]').setInputFiles({ name: 'baidu-cloud.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(fixture)) });

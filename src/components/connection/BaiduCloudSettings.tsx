@@ -105,7 +105,7 @@ export function BaiduCloudSettings({ api = nativeBaiduCloudApi }: { api?: BaiduC
     autocapitalize="off" autocorrect="off" autocomplete="off" disabled={locked}
     placeholder={key !== 'appId' && saved.configured ? '已保存，留空保留' : undefined}
     onIonInput={event => change({ ...current.current, [key]: event.detail.value || '' })} /></IonItem>;
-  return <section className="baidu-cloud-settings" aria-label="百度云配置">
+  return <section className="baidu-cloud-settings" aria-label="云服务配置">
     <IonList inset className="settings-list">
       <IonItem lines="none"><IonIcon slot="start" icon={cloudOutline} /><IonLabel>人像分割</IonLabel>
         <IonButton type="button" slot="end" fill="outline" disabled={locked} onClick={() => fileInput.current?.click()}><IonIcon slot="start" icon={documentAttachOutline} />导入 JSON</IonButton>
@@ -114,7 +114,7 @@ export function BaiduCloudSettings({ api = nativeBaiduCloudApi }: { api?: BaiduC
       {input('API Key', 'apiKey')}
       {input('Secret Key', 'secretKey')}
     </IonList>
-    <input ref={fileInput} type="file" accept=".json,application/json" aria-label="选择百度云 JSON 配置文件" hidden onChange={event => void importFile(event)} />
+    <input ref={fileInput} type="file" accept=".json,application/json" aria-label="选择云服务 JSON 配置文件" hidden onChange={event => void importFile(event)} />
     {message && <p className={`baidu-cloud-message${failed ? ' is-error' : ''}`} role={failed ? 'alert' : 'status'}>{message}</p>}
     <div className="baidu-cloud-actions">
       <IonButton type="button" fill="outline" disabled={locked || phase === 'testing'} onClick={() => void test()}>{phase === 'testing' ? '测试中…' : '测试连接'}</IonButton>

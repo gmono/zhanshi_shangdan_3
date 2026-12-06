@@ -4028,7 +4028,7 @@ dependencies = [
 
 [[package]]
 name = "tauronic"
-version = "0.2.20"
+version = "0.2.21"
 dependencies = [
  "axum",
  "base64 0.22.1",

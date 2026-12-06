@@ -47,7 +47,7 @@ try {
     await copyFile(join(root, 'docs/客户操作手册/图表源文件', name), join(output, '图表源文件', name));
     console.log('Mermaid 图表完成：' + name);
   }
-  const schematic = `<svg xmlns="http://www.w3.org/2000/svg" width="1400" height="830" viewBox="0 0 1400 830"><rect width="1400" height="830" fill="#fff"/><style>text{font-family:'Noto Sans CJK SC',sans-serif;fill:#243642}.title{font-size:32px;font-weight:700}.label{font-size:25px}.note{font-size:21px;fill:#50616b}.box{fill:#f0f4f7;stroke:#708593;stroke-width:3}.line{stroke:#718b9a;stroke-width:5;fill:none}</style><defs><marker id="arrow" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto"><path d="M0,0 L10,5 L0,10" fill="#718b9a"/></marker></defs><text x="700" y="52" text-anchor="middle" class="title">先认清四台设备，再填写对应地址</text><rect x="485" y="302" width="430" height="170" rx="22" class="box"/><text x="700" y="347" text-anchor="middle" class="title">现场局域网 / Wi-Fi</text><text x="700" y="390" text-anchor="middle" class="label">设备之间需要能够互相访问</text><text x="700" y="431" text-anchor="middle" class="note">网线与 Wi-Fi 可以同时使用</text><rect x="55" y="105" width="440" height="160" rx="20" class="box"/><text x="275" y="150" text-anchor="middle" class="title">iPad：操作与编辑</text><text x="275" y="196" text-anchor="middle" class="label">所有连接入口都在「设置」</text><text x="275" y="233" text-anchor="middle" class="note">拍照、换背景、确认打印</text><rect x="905" y="105" width="440" height="160" rx="20" class="box"/><text x="1125" y="150" text-anchor="middle" class="title">Windows：大屏展示</text><text x="1125" y="196" text-anchor="middle" class="label">例：192.168.1.100</text><text x="1125" y="233" text-anchor="middle" class="note">填入「大屏连接 → Windows 地址」</text><rect x="55" y="555" width="570" height="170" rx="20" class="box"/><text x="340" y="600" text-anchor="middle" class="title">摄像头：提供视频与照片</text><text x="340" y="645" text-anchor="middle" class="label">例：192.168.1.50</text><text x="340" y="684" text-anchor="middle" class="note">先向 Windows 平台完成 GB28181 注册</text><rect x="775" y="555" width="570" height="170" rx="20" class="box"/><text x="1060" y="600" text-anchor="middle" class="title">打印机：接收照片任务</text><text x="1060" y="645" text-anchor="middle" class="label">例：ipp://192.168.1.60:631/ipp/print</text><text x="1060" y="684" text-anchor="middle" class="note">「打印机」页签需要完整队列地址</text><path d="M460 265 L545 302 M940 265 L855 302 M520 472 L420 555 M880 472 L980 555" class="line"/><text x="700" y="785" text-anchor="middle" class="note">图中地址仅演示填写位置；以现场设备的实际地址、端口和队列为准。</text></svg>`;
+  const schematic = `<svg xmlns="http://www.w3.org/2000/svg" width="1400" height="830" viewBox="0 0 1400 830"><rect width="1400" height="830" fill="#fff"/><style>text{font-family:'Noto Sans CJK SC',sans-serif;fill:#243642}.title{font-size:32px;font-weight:700}.label{font-size:25px}.note{font-size:21px;fill:#50616b}.box{fill:#f0f4f7;stroke:#708593;stroke-width:3}.line{stroke:#718b9a;stroke-width:5;fill:none}</style><defs><marker id="arrow" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto"><path d="M0,0 L10,5 L0,10" fill="#718b9a"/></marker></defs><text x="700" y="52" text-anchor="middle" class="title">先认清四台设备，再填写对应地址</text><rect x="485" y="302" width="430" height="170" rx="22" class="box"/><text x="700" y="347" text-anchor="middle" class="title">现场局域网 / Wi-Fi</text><text x="700" y="390" text-anchor="middle" class="label">设备之间需要能够互相访问</text><text x="700" y="431" text-anchor="middle" class="note">网线与 Wi-Fi 可以同时使用</text><rect x="55" y="105" width="440" height="160" rx="20" class="box"/><text x="275" y="150" text-anchor="middle" class="title">iPad：操作与编辑</text><text x="275" y="196" text-anchor="middle" class="label">所有连接入口都在「设置」</text><text x="275" y="233" text-anchor="middle" class="note">拍照、换背景、确认打印</text><rect x="905" y="105" width="440" height="160" rx="20" class="box"/><text x="1125" y="150" text-anchor="middle" class="title">Windows：大屏展示</text><text x="1125" y="196" text-anchor="middle" class="label">例：192.168.1.100</text><text x="1125" y="233" text-anchor="middle" class="note">填入「大屏连接 → Windows 地址」</text><rect x="55" y="555" width="570" height="170" rx="20" class="box"/><text x="340" y="600" text-anchor="middle" class="title">摄像头：提供视频与照片</text><text x="340" y="645" text-anchor="middle" class="label">例：192.168.1.50</text><text x="340" y="684" text-anchor="middle" class="note">ONVIF 直接搜索；GB28181 需先注册</text><rect x="775" y="555" width="570" height="170" rx="20" class="box"/><text x="1060" y="600" text-anchor="middle" class="title">打印机：接收照片任务</text><text x="1060" y="645" text-anchor="middle" class="label">例：ipp://192.168.1.60:631/ipp/print</text><text x="1060" y="684" text-anchor="middle" class="note">「打印机」页签需要完整队列地址</text><path d="M460 265 L545 302 M940 265 L855 302 M520 472 L420 555 M880 472 L980 555" class="line"/><text x="700" y="785" text-anchor="middle" class="note">图中地址仅演示填写位置；以现场设备的实际地址、端口和队列为准。</text></svg>`;
   const paper = `<svg xmlns="http://www.w3.org/2000/svg" width="1400" height="680" viewBox="0 0 1400 680"><rect width="1400" height="680" fill="white"/><style>text{font-family:'Noto Sans CJK SC',sans-serif;fill:#243642;font-size:27px}.title{font-size:32px;font-weight:700}.small{font-size:23px}</style><text x="700" y="55" text-anchor="middle" class="title">背景完整保留；比例不一致时留白</text><rect x="110" y="150" width="230" height="370" rx="10" fill="#b7ceda" stroke="#617b8b" stroke-width="3"/><circle cx="225" cy="260" r="45" fill="#f5f7f8"/><path d="M155 460 L155 380 Q225 305 295 380 L295 460 Z" fill="#f5f7f8"/><text x="225" y="575" text-anchor="middle">竖版背景 / 其他比例</text><path d="M415 330 L555 330 M530 305 L555 330 L530 355" stroke="#617b8b" stroke-width="7" fill="none"/><rect x="635" y="150" width="640" height="370" fill="#fff" stroke="#617b8b" stroke-width="4"/><rect x="840" y="150" width="230" height="370" fill="#b7ceda"/><circle cx="955" cy="260" r="45" fill="#f5f7f8"/><path d="M885 460 L885 380 Q955 305 1025 380 L1025 460 Z" fill="#f5f7f8"/><text x="735" y="347" text-anchor="middle" class="small">留白</text><text x="1172" y="347" text-anchor="middle" class="small">留白</text><text x="955" y="574" text-anchor="middle">横版 2400×1800 像素 · 300 DPI</text><text x="955" y="620" text-anchor="middle" class="small">8×6 英寸；打印时还会按设备实际边距完整放入</text></svg>`;
   for (const [name, svg] of [['04-设备连接示意', schematic], ['05-背景与照片比例', paper]]) {
     await chartPage.locator('#chart').evaluate((element, svg) => { element.innerHTML = svg; }, svg);
@@ -86,11 +86,22 @@ try {
       } } });
     });
     await page.route('http://192.168.1.100:1421/**', route => route.continue({ url: route.request().url().replace('192.168.1.100', '127.0.0.3') }));
-    const camera = { enabled: true, revision: 1, config: { address: '192.168.1.50', sipPort: 5060, deviceId: '34020000001320000001', channelId: '34020000001320000001', password: '' }, hasPassword: true, platform: { id: '34020000002000000001', domain: '3402000000', sipPort: 5060 } };
+    const camera = { enabled: true, revision: 1, config: { protocol: 'onvif', address: '192.168.1.50', sipPort: 5060, deviceId: '', channelId: '', password: '', onvifPort: 80, onvifTls: false, servicePath: '/onvif/device_service', username: 'exhibition', profileToken: '' }, hasPassword: true, platform: { id: '34020000002000000001', domain: '3402000000', sipPort: 5060 } };
+    const cameraDevices = [
+      { protocol: 'onvif', name: '大厅摄像头（操作示意）', address: '192.168.1.50', onvifPort: 80, onvifTls: false, servicePath: '/onvif/device_service', registered: false },
+      { protocol: 'onvif', name: '备用摄像头（操作示意）', address: '192.168.1.51', onvifPort: 80, onvifTls: false, servicePath: '/onvif/device_service', registered: false },
+    ];
     await page.route('http://192.168.1.100:1422/camera/**', async route => {
       const path = new URL(route.request().url()).pathname;
       if (path.endsWith('/capture')) { const original = await page.evaluate(() => window.manualPerson.original); await route.fulfill({ contentType: 'image/jpeg', body: Buffer.from(original, 'base64') }); return; }
-      const value = path.endsWith('/config') ? camera : path.endsWith('/devices') || path.endsWith('/discover') ? { devices: [{ ...camera.config, registered: true }], message: '' } : path.endsWith('/test-connection') ? { testToken: 'manual-camera-token', expiresInMs: 120000 } : { ok: true };
+      if (path.endsWith('/config') && route.request().method() === 'POST') {
+        camera.config = { ...route.request().postDataJSON().config, password: '' }; ++camera.revision;
+      }
+      const value = path.endsWith('/config') ? camera
+        : path.endsWith('/devices') || path.endsWith('/discover') ? { devices: cameraDevices, message: '' }
+        : path.endsWith('/test-connection') ? { testToken: 'manual-camera-token', expiresInMs: 120000, profiles: [{ token: 'main', name: '主码流 · 1920×1080' }, { token: 'sub', name: '子码流 · 640×360' }] }
+        : path.endsWith('/status') ? { enabled: true, connected: true, streaming: true, revision: camera.revision, error: '', capabilities: { zoom: true, focus: true } }
+        : { ok: true };
       await route.fulfill({ contentType: 'application/json', body: JSON.stringify(value) });
     });
     const finals = new Map();
@@ -120,10 +131,27 @@ try {
     await page.getByRole('region', { name: '摄像头设置' }).waitFor();
     await expect(page.locator('ion-input[label="摄像头地址"] input')).toHaveValue('192.168.1.50');
     await page.getByRole('button', { name: '搜索摄像头', exact: true }).waitFor({ state: 'visible' });
-    await shot('03-摄像头设置', ['ion-button:has-text("搜索摄像头")', 'ion-input[label="摄像头地址"]', '.save-camera'], { x: 205, y: 0, width: 790, height: 834 });
+    await shot('03-摄像头设置', ['ion-button[aria-label="搜索摄像头"]', 'ion-input[label="摄像头地址"]', '.camera-settings-actions ion-button:first-child', '.save-camera'], { x: 205, y: 0, width: 790, height: 834 });
+    await page.getByRole('button', { name: '搜索摄像头', exact: true }).click();
+    await page.getByText('大厅摄像头（操作示意）', { exact: true }).waitFor();
+    await shot('14-搜索摄像头', ['ion-modal:visible ion-item:first-child', 'ion-modal:visible ion-button:has-text("重新搜索")']);
+    await page.getByText('大厅摄像头（操作示意）', { exact: true }).click();
+    await page.locator('ion-modal:visible').waitFor({ state: 'hidden' });
+    await page.getByRole('textbox', { name: '用户名', exact: true }).fill('exhibition');
+    await page.locator('ion-input[label="密码"] input').fill('manual-example-only');
+    await page.getByRole('button', { name: '测试连接', exact: true }).click();
+    await expect(page.getByText('连接成功', { exact: true })).toBeVisible();
+    await page.locator('ion-select').filter({ hasText: '视频通道' }).click();
+    await page.getByRole('radio', { name: '主码流 · 1920×1080', exact: true }).click();
+    await expect(page.locator('ion-popover:visible')).toHaveCount(0);
+    await page.getByRole('button', { name: '测试连接', exact: true }).click();
+    await expect(page.getByText('连接成功', { exact: true })).toBeVisible();
+    await shot('15-视频通道与保存', ['ion-select:has-text("视频通道")', '.camera-settings-actions ion-button:first-child', '.save-camera'], { x: 205, y: 0, width: 790, height: 834 });
+    await page.getByRole('button', { name: '保存摄像头配置', exact: true }).click();
+    await expect(page.getByText('已保存', { exact: true })).toBeVisible();
     await page.locator('ion-segment-button[value="baidu"]').click();
-    await page.getByRole('region', { name: '百度云配置' }).waitFor();
-    await shot('04-百度云设置', ['ion-button:has-text("导入 JSON")', 'ion-input[label="App ID"]', '.baidu-cloud-actions'], settingClip);
+    await page.getByRole('region', { name: '云服务配置' }).waitFor();
+    await shot('04-云服务配置', ['ion-button:has-text("导入 JSON")', 'ion-input[label="App ID"]', '.baidu-cloud-actions'], settingClip);
     await page.locator('ion-segment-button[value="printer"]').click();
     await page.getByRole('button', { name: '搜索打印机', exact: true }).click();
     await page.getByText('大厅照片打印机', { exact: true }).waitFor();
@@ -131,7 +159,7 @@ try {
     await page.locator('ion-modal:visible ion-item').click();
     await page.locator('ion-modal:visible').waitFor({ state: 'hidden' });
     await page.getByRole('button', { name: '测试连接', exact: true }).click();
-    await page.getByText('测试通过，请点击保存打印机', { exact: true }).waitFor();
+    await expect(page.locator('.printer-settings').getByText('连接成功', { exact: true })).toBeVisible();
     await shot('06-打印机测试与保存', ['ion-button:has-text("搜索打印机")', 'ion-input[label="打印机地址"]', '.printer-settings-actions ion-button:first-child', '.printer-settings-actions ion-button:last-child'], settingClip);
     await page.getByRole('button', { name: '保存打印机', exact: true }).click();
     await page.goto('http://127.0.0.1:1451/?role=controller');

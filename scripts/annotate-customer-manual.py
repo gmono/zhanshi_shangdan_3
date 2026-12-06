@@ -59,4 +59,4 @@ shot=next(item for item in metadata if item['file'].startswith('11-'))
 if shot['marks']:
     mark=shot['marks'][0];y=int(mark['y']*2)
     status.crop((0,max(0,y-240),status.width,min(status.height,y+int(mark['height']*2)+80))).save(BASE/'13-打印状态特写.png')
-print('已标注 11 张界面截图，保留原始截图，并生成首页与打印状态特写')
+print(f'已标注 {len(metadata)} 张界面截图，保留原始截图，并生成首页与打印状态特写')

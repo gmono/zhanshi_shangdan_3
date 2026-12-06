@@ -99,6 +99,11 @@ button:focus-visible, a:focus-visible, ion-button:focus-visible { outline: 2px s
 .camera-field-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .camera-field-grid ion-item { min-width: 0; }
 .camera-field-grid ion-select { width: 100%; min-height: 64px; }
+.camera-channel { grid-column: 1 / -1; }
+.camera-settings ion-button, .camera-advanced ion-button { min-width: 44px; min-height: 44px; }
+.camera-advanced { display: block; }
+.camera-advanced ion-accordion { background: var(--app-surface); }
+.camera-advanced ion-item[slot="header"] { --min-height: 48px; }
 @media (max-width: 600px) { .camera-field-grid { grid-template-columns: 1fr; } }
 .settings-content .camera-settings-section .camera-settings-form { width: 100%; }
 .camera-settings { margin-top: 0; }

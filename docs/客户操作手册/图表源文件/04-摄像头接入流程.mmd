@@ -1,15 +1,10 @@
 flowchart TB
-  subgraph windows[① 连接大屏]
-    direction LR
-    A[大屏连接<br/>搜索或填 Windows IP → 保存] --> B[切到「摄像头」<br/>查看平台地址、端口、ID、域]
-  end
-  subgraph camera[② 摄像头注册]
-    direction LR
-    C[启用 GB28181<br/>填写上一步的平台资料] --> D[填写设备与通道资料<br/>保存 → 等待向平台注册]
-  end
-  subgraph ipad[③ iPad启用]
-    direction LR
-    E[搜索已注册摄像头] --> F[选择 → 测试连接<br/>保存摄像头配置] --> G[首页点「拍照」<br/>观察 Windows 实时画面]
-  end
-  windows --> camera
-  camera --> ipad
+  A[先连接 Windows 大屏] --> B{设备支持的协议}
+  B -->|ONVIF| C[摄像头启用 ONVIF 和网络发现<br/>准备 ONVIF 账号密码]
+  C --> D[搜索摄像头 → 选择设备<br/>填写账号密码]
+  D --> E[测试连接<br/>选其他视频通道后重新测试]
+  B -->|仅 GB28181| F[部署人员配置 Windows 平台资料<br/>设备完成注册和通道上报]
+  F --> G[搜索选择或手动填写<br/>测试连接]
+  E --> H[点击保存摄像头配置]
+  G --> H
+  H --> I[首页点拍照<br/>确认 Windows 显示实时画面]

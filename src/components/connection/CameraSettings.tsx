@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { IonButton, IonButtons, IonContent, IonHeader, IonIcon, IonInput, IonItem, IonLabel, IonList, IonModal, IonSelect, IonSelectOption, IonTitle, IonToggle, IonToolbar, useIonViewWillEnter, useIonViewWillLeave } from '@ionic/react';
-import { refreshOutline, videocamOutline } from 'ionicons/icons';
+import { IonAccordion, IonAccordionGroup, IonButton, IonButtons, IonContent, IonHeader, IonInput, IonItem, IonLabel, IonList, IonModal, IonSelect, IonSelectOption, IonTitle, IonToggle, IonToolbar, useIonViewWillEnter, useIonViewWillLeave } from '@ionic/react';
 import { isIPv4 } from '../../sync/useSync';
 import { cameraRequest, cameraValidation, emptyCamera, normalizeCamera, type CameraConnection, type CameraGrant, type DiscoveredCamera, type SavedCamera } from './cameraConfig';
 
@@ -123,21 +122,28 @@ export function CameraSettings({ host }: { host: string }) {
     finally { if (!abort.signal.aborted) setSearching(false); }
   };
   const locked = phase === 'loading' || phase === 'saving';
-  const input = (label: string, key: 'address' | 'deviceId' | 'channelId' | 'password' | 'username' | 'servicePath', placeholder?: string) => <IonItem><IonInput label={label} labelPlacement="stacked" value={draft[key]} type={key === 'password' ? 'password' : 'text'} inputmode={key === 'address' ? 'decimal' : key === 'deviceId' || key === 'channelId' ? 'numeric' : 'text'} autocapitalize="off" autocorrect="off" autocomplete="off" placeholder={placeholder} disabled={locked} onIonInput={event => change({ ...current.current, [key]: event.detail.value || '' })} /></IonItem>;
+  const input = (label: string, key: 'address' | 'deviceId' | 'channelId' | 'password' | 'username' | 'servicePath', placeholder?: string) => <IonItem><IonInput label={label} labelPlacement="stacked" value={draft[key]} type={key === 'password' ? 'password' : 'text'} inputmode={key === 'address' ? 'decimal' : key === 'deviceId' || key === 'channelId' ? 'numeric' : 'text'} autocapitalize="off" autocorrect="off" autocomplete="off" placeholder={placeholder} disabled={locked} onIonInput={event => change({ ...current.current, [key]: event.detail.value || '' })} />{key === 'address' && <IonButton type="button" slot="end" fill="outline" aria-label="搜索摄像头" disabled={!saved || locked} onClick={() => void discover()}>搜索</IonButton>}</IonItem>;
 
   return <section className="camera-settings-section" aria-label="摄像头设置">
     <div className="camera-settings-form">
       <IonList inset className="settings-list camera-settings">
-        <IonItem><IonIcon slot="start" icon={videocamOutline} /><IonLabel>摄像头</IonLabel><IonButton type="button" slot="end" fill="outline" disabled={!saved || locked} onClick={() => void discover()}>搜索摄像头</IonButton><IonButton type="button" slot="end" fill="clear" aria-label="重新加载配置" disabled={locked} onClick={() => void load()}><IonIcon slot="icon-only" icon={refreshOutline} /></IonButton></IonItem>
-        <IonItem><IonSelect label="接入方式" value={draft.protocol} disabled={locked} interface="popover" onIonChange={event => { if (event.detail.value === 'onvif' || event.detail.value === 'gb28181') { setProfiles([]); change({ ...current.current, protocol: event.detail.value, password: '', profileToken: '' }); } }}><IonSelectOption value="onvif">ONVIF</IonSelectOption><IonSelectOption value="gb28181">GB28181</IonSelectOption></IonSelect></IonItem>
+        {input('摄像头地址', 'address', '192.168.1.50')}
         <div className="camera-field-grid">
-          {input('摄像头地址', 'address', '192.168.1.50')}
-          <IonItem><IonInput label={draft.protocol === 'onvif' ? '服务端口' : 'SIP 端口'} labelPlacement="stacked" type="number" inputmode="numeric" value={(draft.protocol === 'onvif' ? draft.onvifPort : draft.sipPort) || ''} disabled={locked} onIonInput={event => change({ ...current.current, [draft.protocol === 'onvif' ? 'onvifPort' : 'sipPort']: Number(event.detail.value || 0) })} /></IonItem>
-          {draft.protocol === 'onvif' ? <>{input('用户名', 'username')}{input('密码', 'password', saved?.hasPassword ? '已保存，留空保留' : undefined)}{input('服务路径', 'servicePath')}<IonItem><IonToggle checked={draft.onvifTls} disabled={locked} onIonChange={event => change({ ...current.current, onvifTls: event.detail.checked })}>HTTPS</IonToggle></IonItem>
-            <IonItem><IonSelect label="视频通道" labelPlacement="stacked" value={draft.profileToken} disabled={locked} interface="popover" onIonChange={event => change({ ...current.current, profileToken: String(event.detail.value || '') })}><IonSelectOption value="">默认通道</IonSelectOption>{draft.profileToken && !profiles.some(profile => profile.token === draft.profileToken) && <IonSelectOption value={draft.profileToken}>{draft.profileToken}</IonSelectOption>}{profiles.map(profile => <IonSelectOption key={profile.token} value={profile.token}>{profile.name || profile.token}</IonSelectOption>)}</IonSelect></IonItem>
-          </> : <>{input('设备 ID', 'deviceId', '20 位数字')}{input('通道 ID', 'channelId', '20 位数字')}{input('GB28181 密码', 'password', saved?.hasPassword ? '已保存，留空保留' : undefined)}</>}
+          {draft.protocol === 'onvif' && input('用户名', 'username')}
+          {input('密码', 'password', saved?.hasPassword ? '已保存，留空保留' : undefined)}
+          {draft.protocol === 'onvif' && (profiles.length > 0 || draft.profileToken) && <IonItem className="camera-channel"><IonSelect label="视频通道" labelPlacement="stacked" value={draft.profileToken} disabled={locked} interface="popover" onIonChange={event => change({ ...current.current, profileToken: String(event.detail.value || '') })}><IonSelectOption value="">默认通道</IonSelectOption>{draft.profileToken && !profiles.some(profile => profile.token === draft.profileToken) && <IonSelectOption value={draft.profileToken}>{draft.profileToken}</IonSelectOption>}{profiles.map(profile => <IonSelectOption key={profile.token} value={profile.token}>{profile.name || profile.token}</IonSelectOption>)}</IonSelect></IonItem>}
         </div>
       </IonList>
+      <IonAccordionGroup className="settings-list camera-advanced">
+        <IonAccordion value="connection">
+          <IonItem slot="header"><IonLabel>高级设置</IonLabel></IonItem>
+          <div slot="content" className="camera-field-grid">
+            <IonItem><IonInput label={draft.protocol === 'onvif' ? '服务端口' : 'SIP 端口'} labelPlacement="stacked" type="number" inputmode="numeric" value={(draft.protocol === 'onvif' ? draft.onvifPort : draft.sipPort) || ''} disabled={locked} onIonInput={event => change({ ...current.current, [draft.protocol === 'onvif' ? 'onvifPort' : 'sipPort']: Number(event.detail.value || 0) })} /></IonItem>
+            {draft.protocol === 'onvif' ? <>{input('服务路径', 'servicePath')}<IonItem><IonToggle checked={draft.onvifTls} disabled={locked} onIonChange={event => change({ ...current.current, onvifTls: event.detail.checked })}>HTTPS</IonToggle></IonItem></> : <>{input('设备 ID', 'deviceId', '20 位数字')}{input('通道 ID', 'channelId', '20 位数字')}</>}
+            <IonItem><IonButton type="button" fill="clear" disabled={locked} onClick={() => void load()}>重新加载配置</IonButton></IonItem>
+          </div>
+        </IonAccordion>
+      </IonAccordionGroup>
       {message && <p className={`camera-connection-message ${phase === 'passed' || phase === 'saved' ? 'is-success' : phase === 'error' ? 'is-error' : ''}`} role={phase === 'error' ? 'alert' : 'status'} aria-live="polite">{message}</p>}
       <div className="camera-settings-actions">
         <IonButton type="button" fill="outline" disabled={!saved || locked || phase === 'testing'} onClick={() => void test()}>{phase === 'testing' ? '测试中…' : '测试连接'}</IonButton>
@@ -148,7 +154,7 @@ export function CameraSettings({ host }: { host: string }) {
       <IonHeader><IonToolbar><IonTitle>搜索摄像头</IonTitle><IonButtons slot="end"><IonButton disabled={searching} onClick={() => void discover()}>重新搜索</IonButton><IonButton onClick={() => setDiscovering(false)}>关闭</IonButton></IonButtons></IonToolbar></IonHeader>
       <IonContent><IonList inset>{devices.length ? devices.map(device => <IonItem button key={`${device.protocol}:${device.address}:${device.onvifPort || device.sipPort}:${device.servicePath || device.channelId}`} onClick={() => {
         setProfiles([]); change({ ...emptyCamera, address: device.address, protocol: device.protocol, onvifPort: device.onvifPort || 80, onvifTls: device.onvifTls || false, servicePath: device.servicePath || emptyCamera.servicePath, sipPort: device.sipPort || 5060, deviceId: device.deviceId || '', channelId: device.channelId || '' }); setDiscovering(false);
-      }}><IonLabel><h2>{device.name || device.address}</h2><p>{device.address}:{device.protocol === 'onvif' ? device.onvifPort : device.sipPort} · {device.protocol === 'onvif' ? 'ONVIF' : device.channelId}</p></IonLabel></IonItem>) : <IonItem><IonLabel className="ion-text-wrap">{searching ? '搜索中…' : discoveryMessage || '未找到摄像头'}</IonLabel></IonItem>}</IonList></IonContent>
+      }}><IonLabel className="ion-text-wrap"><h2>{device.name || device.address}</h2><p>{device.address}:{device.protocol === 'onvif' ? device.onvifPort : device.sipPort}{device.protocol === 'gb28181' ? ` · ${device.channelId}` : ''}</p></IonLabel></IonItem>) : <IonItem><IonLabel className="ion-text-wrap">{searching ? '搜索中…' : discoveryMessage || '未找到摄像头'}</IonLabel></IonItem>}</IonList></IonContent>
     </IonModal>
   </section>;
 }

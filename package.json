@@ -1,7 +1,7 @@
 {
   "name": "exhibition-map",
   "private": true,
-  "version": "0.2.20",
+  "version": "0.2.21",
   "type": "module",
   "description": "基于 Tauronic 的展厅双端地图",
   "author": {
