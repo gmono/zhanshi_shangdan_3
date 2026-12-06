@@ -30,8 +30,8 @@ try {
   const fallback = join(homedir(), '.nuget/packages');
   try { await access(fallback); args.push(`-p:RestoreAdditionalProjectFallbackFolders=${fallback}`); } catch { }
   // 复用已安装的驱动，避免再复制 Node 到磁盘紧张的项目目录。
-  const driver = join(fallback, 'microsoft.playwright/1.55.0/.playwright');
-  try { await access(driver); env.PLAYWRIGHT_DRIVER_SEARCH_PATH = driver; args.push('-p:PlaywrightPlatform=none'); } catch { }
+  const driver = join(fallback, 'microsoft.playwright/1.55.0');
+  try { await access(join(driver, '.playwright/package/cli.js')); env.PLAYWRIGHT_DRIVER_SEARCH_PATH = driver; args.push('-p:PlaywrightPlatform=none'); } catch { }
   args.push(...process.argv.slice(2));
   await run('dotnet', args);
 } catch (error) { console.error(error.message); process.exitCode = 1; }

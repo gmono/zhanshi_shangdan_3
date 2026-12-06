@@ -16,6 +16,8 @@ public sealed class CameraFixture : IAsyncLifetime
     public IBrowser Browser { get; private set; } = null!;
     public string? InstalledApp { get; } = Environment.GetEnvironmentVariable("E2E_INSTALLED_APP");
     private Process? service;
+    private ProcessStartInfo serviceStart = null!;
+    private int generation;
     private readonly List<Task> output = [];
 
     public async Task InitializeAsync()
@@ -38,12 +40,25 @@ public sealed class CameraFixture : IAsyncLifetime
             var system = Environment.GetEnvironmentVariable("SystemRoot") ?? throw new Exception("缺少 SystemRoot");
             start.Environment["PATH"] = Path.Combine(system, "System32") + ";" + system;
         }
-        service = Process.Start(start)!;
-        output.Add(CopyLog(service.StandardOutput, Path.Combine(Report, "rust-stdout.log")));
-        output.Add(CopyLog(service.StandardError, Path.Combine(Report, "rust-stderr.log")));
-        await Eventually(async () => { if (service.HasExited) throw new Exception("Rust 相机测试服务提前退出，请查看日志"); try { return (await Api.GetAsync("/camera/config")).IsSuccessStatusCode; } catch (HttpRequestException) { return false; } }, "真实 Rust 相机服务启动", 30);
+        serviceStart = start;
+        await StartService();
         Playwright = await Microsoft.Playwright.Playwright.CreateAsync();
         Browser = await Playwright.Chromium.LaunchAsync(new BrowserTypeLaunchOptions { ExecutablePath = Environment.GetEnvironmentVariable("E2E_CHROMIUM_EXECUTABLE"), Headless = true });
+    }
+    private async Task StartService()
+    {
+        service = Process.Start(serviceStart)!;
+        var suffix = generation++ == 0 ? "" : "-restart-" + generation;
+        output.Add(CopyLog(service.StandardOutput, Path.Combine(Report, "rust-stdout" + suffix + ".log")));
+        output.Add(CopyLog(service.StandardError, Path.Combine(Report, "rust-stderr" + suffix + ".log")));
+        await Eventually(async () => { if (service.HasExited) throw new Exception("Rust 相机测试服务提前退出，请查看日志"); try { using var response = await Api.GetAsync("/camera/config"); return response.IsSuccessStatusCode; } catch (HttpRequestException) { return false; } }, "真实 Rust 相机服务启动", 30);
+    }
+    public async Task RestartService()
+    {
+        if (service == null) throw new Exception("尚未启动测试服务");
+        if (!service.HasExited) { service.Kill(entireProcessTree: true); await service.WaitForExitAsync(); }
+        await Task.WhenAll(output); output.Clear(); service.Dispose();
+        await StartService();
     }
     private static async Task CopyLog(StreamReader source, string destination) { await using var target = new StreamWriter(destination); while (await source.ReadLineAsync() is { } line) { await target.WriteLineAsync(line); await target.FlushAsync(); } }
     public async Task<JsonObject> Get(string path) => (await Api.GetFromJsonAsync<JsonObject>(path))!;

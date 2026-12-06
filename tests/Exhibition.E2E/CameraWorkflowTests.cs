@@ -59,6 +59,18 @@ public sealed class CameraWorkflowTests(CameraFixture fixture)
         Assert.Contains("ContinuousMove", fixture.Device.Operations); Assert.Contains("Move", fixture.Device.Operations); Assert.Contains("Stop", fixture.Device.Operations);
         var savedConfig = await fixture.Get("/camera/config"); Assert.Equal("", (string?)savedConfig["config"]!["password"]);
         Assert.DoesNotContain(VirtualCamera.Password, savedConfig.ToJsonString());
+        using (var replay = await fixture.Api.PostAsJsonAsync("/camera/config", new { config, testToken = (string)grant["testToken"]! })) Assert.Equal(HttpStatusCode.PreconditionFailed, replay.StatusCode);
+        // 设备接受 TCP 但迟迟不回应 SOAP：生产请求必须超时，不能更改有效配置。
+        fixture.Device.SoapResponseDelay = TimeSpan.FromSeconds(7);
+        try
+        {
+            using var timeout = await fixture.Api.PostAsJsonAsync("/camera/test-connection", new { config, revision = (long)savedConfig["revision"]! });
+            Assert.Equal(HttpStatusCode.BadGateway, timeout.StatusCode);
+            Assert.Contains("无法连接摄像头服务", await timeout.Content.ReadAsStringAsync());
+            Assert.Equal(savedConfig.ToJsonString(), (await fixture.Get("/camera/config")).ToJsonString());
+            Assert.True((bool)(await fixture.Get("/camera/status"))["streaming"]!);
+        }
+        finally { fixture.Device.SoapResponseDelay = TimeSpan.Zero; }
         var context = await fixture.Browser.NewContextAsync(new() { ViewportSize = new() { Width = 1194, Height = 834 }, HasTouch = true });
         await context.Tracing.StartAsync(new() { Screenshots = true, Snapshots = true });
         var page = await context.NewPageAsync();
@@ -119,6 +131,11 @@ public sealed class CameraWorkflowTests(CameraFixture fixture)
         }
         catch { await page.ScreenshotAsync(new() { Path = Path.Combine(fixture.Report, "camera-workflow-failed.png") }); throw; }
         finally { await context.Tracing.StopAsync(new() { Path = Path.Combine(fixture.Report, "camera-workflow-trace.zip") }); await context.CloseAsync(); }
+        var persisted = (await fixture.Get("/camera/config")).ToJsonString();
+        await fixture.RestartService();
+        Assert.Equal(persisted, (await fixture.Get("/camera/config")).ToJsonString());
+        await CameraFixture.Eventually(async () => (bool)(await fixture.Get("/camera/status"))["streaming"]!, "重启从已保存配置恢复真实取流", 30);
+        fixture.AssertInstalledDecoder();
     }
 
     [Theory(DisplayName = "平板设置无自述、主操作完整可见，搜索结果可选择且不自动保存")]

@@ -27,6 +27,7 @@ public sealed class VirtualCamera : IAsyncDisposable
     public ConcurrentQueue<string> Probes { get; } = new();
     public int HttpPort => ((IPEndPoint)http.LocalEndpoint).Port;
     public bool Online { get; set; } = true;
+    public TimeSpan SoapResponseDelay { get; set; }
     public const string Username = "operator";
     public const string Password = "camera123";
     private string DeviceUrl => $"http://127.0.0.1:{HttpPort}/onvif/device_service";
@@ -113,6 +114,7 @@ public sealed class VirtualCamera : IAsyncDisposable
     {
         var stream = client.GetStream(); var request = await ReadRequest(stream); if (request == null) return;
         if (!Online) return;
+        if (SoapResponseDelay > TimeSpan.Zero) await Task.Delay(SoapResponseDelay, stop.Token);
         var root = XDocument.Parse(Encoding.UTF8.GetString(request.Body));
         string Value(string name) => root.Descendants().FirstOrDefault(element => element.Name.LocalName == name)?.Value ?? "";
         var operation = root.Descendants().First(element => element.Name.LocalName == "Body").Elements().Single().Name.LocalName;

@@ -1,5 +1,5 @@
-import { useState, type FormEvent } from 'react';
-import { IonBackButton, IonButton, IonButtons, IonContent, IonHeader, IonIcon, IonInput, IonItem, IonLabel, IonList, IonModal, IonPage, IonSegment, IonSegmentButton, IonTitle, IonToolbar } from '@ionic/react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { IonBackButton, IonButton, IonButtons, IonContent, IonHeader, IonIcon, IonInput, IonItem, IonLabel, IonList, IonModal, IonPage, IonSegment, IonSegmentButton, IonTitle, IonToolbar, useIonViewWillLeave } from '@ionic/react';
 import { radioOutline } from 'ionicons/icons';
 import { invoke, isTauri } from '@tauri-apps/api/core';
 import { CameraSettings } from './CameraSettings';
@@ -22,16 +22,23 @@ export function ConnectionPanel({ value, onSave, status, displays, error, homePa
   const [discovering, setDiscovering] = useState(false);
   const [searching, setSearching] = useState(false);
   const [devices, setDevices] = useState<DiscoveredDisplay[]>([]);
+  const [discoveryError, setDiscoveryError] = useState('');
+  const searchEpoch = useRef(0);
+  const closeDiscovery = () => { ++searchEpoch.current; setDiscovering(false); setSearching(false); };
+  useEffect(() => () => { ++searchEpoch.current; }, []);
+  useIonViewWillLeave(closeDiscovery, []);
   const submit = (event: FormEvent) => {
     event.preventDefault();
     onSave({ ip: ip.trim() });
   };
   const discover = async () => {
-    if (!isTauri()) { setDevices([]); setDiscovering(true); return; }
-    setDiscovering(true); setSearching(true);
-    try { setDevices(await invoke<DiscoveredDisplay[]>('discover_displays')); }
-    catch { setDevices([]); }
-    finally { setSearching(false); }
+    const id = ++searchEpoch.current;
+    setDevices([]); setDiscoveryError(''); setDiscovering(true);
+    if (!isTauri()) { setDiscoveryError('网页调试不支持局域网搜索，请输入 IPv4 地址'); setSearching(false); return; }
+    setSearching(true);
+    try { const found = await invoke<DiscoveredDisplay[]>('discover_displays'); if (searchEpoch.current === id) setDevices(found); }
+    catch (reason) { if (searchEpoch.current === id) setDiscoveryError(reason instanceof Error ? reason.message : String(reason)); }
+    finally { if (searchEpoch.current === id) setSearching(false); }
   };
 
   return (
@@ -74,9 +81,9 @@ export function ConnectionPanel({ value, onSave, status, displays, error, homePa
         {tab === 'camera' && <CameraSettings host={value.ip} />}
         {tab === 'baidu' && <BaiduCloudSettings />}
         {tab === 'printer' && <PrinterSettings />}
-        <IonModal isOpen={discovering} onDidDismiss={() => setDiscovering(false)}>
-          <IonHeader><IonToolbar><IonTitle>搜索 Windows 大屏</IonTitle><IonButtons slot="end"><IonButton onClick={() => setDiscovering(false)}>关闭</IonButton></IonButtons></IonToolbar></IonHeader>
-          <IonContent><IonList inset>{devices.length ? devices.map(device => <IonItem button key={device.ip} onClick={() => { setIp(device.ip); setDiscovering(false); }}><IonLabel><h2>{device.name}</h2><p>{device.ip}</p></IonLabel></IonItem>) : <IonItem><IonLabel>{isTauri() ? (searching ? '正在搜索局域网设备…' : '没有发现 Windows 大屏') : '网页调试不支持局域网搜索，请输入 IPv4 地址'}</IonLabel></IonItem>}</IonList></IonContent>
+        <IonModal isOpen={discovering} onDidDismiss={closeDiscovery}>
+          <IonHeader><IonToolbar><IonTitle>搜索 Windows 大屏</IonTitle><IonButtons slot="end"><IonButton onClick={closeDiscovery}>关闭</IonButton></IonButtons></IonToolbar></IonHeader>
+          <IonContent><IonList inset>{devices.length ? devices.map(device => <IonItem button key={device.ip} onClick={() => { setIp(device.ip); closeDiscovery(); }}><IonLabel><h2>{device.name}</h2><p>{device.ip}</p></IonLabel></IonItem>) : <IonItem><IonLabel className="ion-text-wrap"><span role={discoveryError ? 'alert' : 'status'}>{discoveryError || (searching ? '正在搜索局域网设备…' : '没有发现 Windows 大屏')}</span></IonLabel></IonItem>}</IonList></IonContent>
         </IonModal>
       </IonContent>
     </IonPage>
