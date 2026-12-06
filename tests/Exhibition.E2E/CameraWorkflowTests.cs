@@ -15,6 +15,10 @@ public sealed class CameraWorkflowTests(CameraFixture fixture)
     {
         fixture.Device.Online = true;
         var previous = await fixture.Get("/camera/config");
+        fixture.Device.Online = false;
+        Assert.Empty((await fixture.Get("/camera/devices"))["devices"]!.AsArray());
+        Assert.Equal(previous.ToJsonString(), (await fixture.Get("/camera/config")).ToJsonString());
+        fixture.Device.Online = true;
         var found = await fixture.Get("/camera/devices");
         var devices = found["devices"]!.AsArray();
         Assert.Equal(2, devices.Count);
@@ -69,6 +73,16 @@ public sealed class CameraWorkflowTests(CameraFixture fixture)
             var stops = fixture.Device.Operations.Count(operation => operation == "Stop");
             await page.Keyboard.UpAsync("ArrowRight");
             await CameraFixture.Eventually(() => Task.FromResult(fixture.Device.Operations.Count(operation => operation == "Stop") > stops), "松开后设备停止");
+            var bounds = (await pad.BoundingBoxAsync())!;
+            var x = bounds.X + bounds.Width / 2; var y = bounds.Y + bounds.Height / 2;
+            moves = fixture.Device.Operations.Count(operation => operation == "ContinuousMove");
+            await page.Mouse.MoveAsync(x, y); await page.Mouse.DownAsync();
+            await page.Mouse.MoveAsync(x + 120, y, new() { Steps = 6 });
+            await CameraFixture.Eventually(() => Task.FromResult(fixture.Device.Operations.Count(operation => operation == "ContinuousMove") > moves), "指针拖动指令到达设备");
+            stops = fixture.Device.Operations.Count(operation => operation == "Stop");
+            await pad.DispatchEventAsync("pointercancel", new { pointerId = 1, pointerType = "mouse", buttons = 0 });
+            await page.Mouse.UpAsync();
+            await CameraFixture.Eventually(() => Task.FromResult(fixture.Device.Operations.Count(operation => operation == "Stop") > stops), "指针取消后设备停止");
             moves = fixture.Device.Operations.Count(operation => operation == "Move");
             await page.Keyboard.DownAsync("ArrowUp");
             await CameraFixture.Eventually(() => Task.FromResult(fixture.Device.Operations.Count(operation => operation == "Move") > moves), "界面焦点指令到达真实协议设备");
@@ -132,7 +146,7 @@ public sealed class CameraWorkflowTests(CameraFixture fixture)
             await Expect(modal.GetByText("前门摄像头", new() { Exact = true })).ToBeVisibleAsync(new() { Timeout = 15000 });
             await Expect(modal.GetByText("大厅摄像头", new() { Exact = true })).ToBeVisibleAsync();
             await modal.GetByText("大厅摄像头", new() { Exact = true }).ClickAsync();
-            await Expect(modal).Not.ToBeVisibleAsync();
+            await Expect(page.Locator("ion-modal:visible")).ToHaveCountAsync(0);
             await Expect(settings.GetByRole(AriaRole.Textbox, new() { Name = "摄像头地址", Exact = true })).ToHaveValueAsync("127.0.0.1");
             Assert.Equal(before, (await fixture.Get("/camera/config")).ToJsonString());
             await Expect(settings.GetByRole(AriaRole.Button, new() { Name = "保存摄像头配置", Exact = true })).ToBeDisabledAsync();
@@ -148,7 +162,7 @@ public sealed class CameraWorkflowTests(CameraFixture fixture)
                 await Expect(settings.GetByRole(AriaRole.Status)).ToHaveTextAsync("连接成功", new() { Timeout = 40000 });
                 await settings.Locator("ion-select").Filter(new() { HasText = "视频通道" }).ClickAsync();
                 await page.GetByRole(AriaRole.Radio, new() { Name = "second", Exact = true }).ClickAsync();
-                await Expect(page.Locator("ion-popover")).Not.ToBeVisibleAsync();
+                await Expect(page.Locator("ion-popover:visible")).ToHaveCountAsync(0);
                 var save = settings.GetByRole(AriaRole.Button, new() { Name = "保存摄像头配置", Exact = true });
                 await Expect(save).ToBeDisabledAsync();
                 await settings.GetByRole(AriaRole.Button, new() { Name = "测试连接", Exact = true }).ClickAsync();

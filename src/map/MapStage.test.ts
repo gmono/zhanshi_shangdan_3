@@ -201,6 +201,27 @@ it('主页远端地点相机只应用于该地点且不反向广播，接收手�
   expect(onChange).not.toHaveBeenCalled();
 });
 
+it('其他地点状态到达时不能覆盖本机尚未发布的缩放，当前地点真实远端变化仍要应用', () => {
+  const onChange = vi.fn();
+  const home = { ...initialState, innerSplits: [[0.5], [0.5], [0.5]] };
+  const props = { state: home, interactive: true, onChange, catalog: comparisonCatalog };
+  const screen = render(createElement(MapStage, props));
+  const local = maps[4];
+  const originalZoom = local.view.getZoom()!;
+  // OpenLayers 已处理指针事件，但 requestAnimationFrame 尚未发布相机。
+  act(() => local.view.setZoom(originalZoom + 1));
+  expect(onChange).not.toHaveBeenCalled();
+  const cancel = vi.spyOn(local.view, 'cancelAnimations');
+  const remote = { center: [0.6, 0.4] as [number, number], zoom: 2, space: 'image-relative' as const };
+  screen.rerender(createElement(MapStage, { ...props, state: { ...home, comparisonViews: { 'place-2': remote } } }));
+  expect(local.view.getZoom()).toBeCloseTo(originalZoom + 1);
+  expect(cancel).not.toHaveBeenCalled();
+  screen.rerender(createElement(MapStage, { ...props, state: { ...home, comparisonViews: { 'place-2': remote, 'place-3': remote } } }));
+  expect(local.view.getZoom()).toBeCloseTo(originalZoom + 2);
+  expect(local.view.getCenter()).toEqual([960, -400]);
+  expect(cancel).toHaveBeenCalled();
+});
+
 it('完整显示为最小缩放，拖动和缩放后图片边缘都不能离开画布', () => {
   const onChange = vi.fn();
   render(createElement(MapStage, { state: { ...initialState, page: 'map-1', comparison: false, mapViews: { 'map-1': initialCamera() } }, interactive: false, onChange, pageId: 'map-1', catalog: comparisonCatalog }));

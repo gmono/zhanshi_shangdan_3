@@ -47,6 +47,9 @@ export const MapStage = memo(function MapStage({ state, interactive, showErrors 
 interface SurfaceProps { resource: ImageResource; tileHost?: string; interactive: boolean; publishing?: boolean; active: boolean; showErrors: boolean; fit: boolean; camera: MapViewState; clipEnd?: number; onChange: (value: MapViewState) => void }
 function MapSurface({ resource, tileHost, interactive, publishing = false, active, showErrors, fit, camera, clipEnd, onChange }: SurfaceProps) {
   const { url, width, height, version } = resource;
+  const [remoteX, remoteY] = camera.center;
+  const remoteZoom = camera.zoom;
+  const remoteSpace = camera.space;
   const root = useRef<HTMLDivElement>(null);
   const mapRef = useRef<Map | null>(null);
   const view = useRef<View | null>(null);
@@ -143,8 +146,8 @@ function MapSurface({ resource, tileHost, interactive, publishing = false, activ
     // 本机操作发出的状态用于同步其他端，不反向写回并打断本机缩放动画。
     const echo = published.current;
     // JSON 经母线往返后可能相差几个浮点末位，仍属于本机回声。
-    if (interactive && echo && sameFloat(echo.zoom, camera.zoom) && sameFloat(echo.center[0], camera.center[0]) && sameFloat(echo.center[1], camera.center[1])) return;
-    const local = localCamera(camera, { width, height }, viewport.current);
+    if (interactive && echo && sameFloat(echo.zoom, remoteZoom) && sameFloat(echo.center[0], remoteX) && sameFloat(echo.center[1], remoteY)) return;
+    const local = localCamera({ center: [remoteX, remoteY], zoom: remoteZoom, space: remoteSpace }, { width, height }, viewport.current);
     const center = targetView.getCenter();
     const centerChanged = !center || Math.abs(center[0] - local.center[0]) > 0.001 || Math.abs(center[1] - local.center[1]) > 0.001;
     const zoomChanged = Math.abs((targetView.getZoom() ?? 0) - local.zoom) > 0.0001;
@@ -154,7 +157,8 @@ function MapSurface({ resource, tileHost, interactive, publishing = false, activ
     if (zoomChanged) targetView.setZoom(local.zoom);
     if (centerChanged || zoomChanged) mapRef.current?.renderSync();
     applying.current = false;
-  }, [camera, fit, interactive, active, width, height]);
+  // 其他地点消息会重建相机对象；本地点数值未变时不能覆盖尚未发布的本机手势。
+  }, [remoteX, remoteY, remoteZoom, remoteSpace, fit, interactive, active, width, height]);
   // 只裁剪图片层，整块地点保留同一个 OpenLayers 触摸目标。
   // 双指分处图片分割线两侧时，也会进入同一个标准手势处理器。
   return <div className="map-surface" style={clipEnd === undefined ? undefined : { '--map-clip': `inset(0 ${(1 - clipEnd) * 100}% 0 0)` } as CSSProperties}>
