@@ -32,6 +32,20 @@ try {
     if($LASTEXITCODE -ne 0){throw 'Windows 离线自包含与 iPad 控制端验证失败'}
     $originals=Get-Content (Join-Path $install '地图资源/test-originals.json') -Raw -Encoding UTF8 | ConvertFrom-Json
     foreach($original in $originals){if((Get-FileHash -LiteralPath $original.file -Algorithm SHA256).Hash.ToLowerInvariant() -ne $original.sha256){throw "原图被修改：$($original.file)"}}
+    # 直接启动已安装的 Tauri 程序，协议与解码不借用独立测试服务或系统 FFmpeg。
+    $env:DOTNET_CLI_HOME=Join-Path $root 'tmp/dotnet-e2e/cli'
+    $env:NUGET_PACKAGES=Join-Path $root 'tmp/dotnet-e2e/packages'
+    $env:DOTNET_GENERATE_ASPNET_CERTIFICATE='false'
+    $env:PLAYWRIGHT_BROWSERS_PATH=Join-Path $root 'tmp/dotnet-e2e/browsers'
+    $env:E2E_INSTALLED_APP=$env:E2E_WINDOWS_APP
+    $env:FFMPEG_BIN=Join-Path $install 'tools/ffmpeg/bin/ffmpeg.exe'
+    $env:E2E_REPORT_DIR=Join-Path $root 'tmp/e2e/windows-camera'
+    dotnet build tests/Exhibition.E2E/Exhibition.E2E.csproj --artifacts-path tmp/dotnet-e2e/build
+    if($LASTEXITCODE -ne 0){throw 'Windows 摄像头 xUnit 项目构建失败'}
+    pwsh tmp/dotnet-e2e/build/bin/Exhibition.E2E/debug/playwright.ps1 install chromium
+    if($LASTEXITCODE -ne 0){throw 'Windows 摄像头测试浏览器准备失败'}
+    pnpm test:e2e:dotnet
+    if($LASTEXITCODE -ne 0){throw '已安装 Windows 程序摄像头协议联测失败'}
 } finally {
     Get-NetFirewallRule -Group $offlineGroup -ErrorAction SilentlyContinue | Remove-NetFirewallRule
     Remove-Item Env:E2E_OFFLINE_FIREWALL_GROUP -ErrorAction SilentlyContinue

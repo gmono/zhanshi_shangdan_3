@@ -46,6 +46,7 @@ public sealed class CameraWorkflowTests(CameraFixture fixture)
         await CameraFixture.Eventually(async () => (bool)(await fixture.Get("/camera/status"))["streaming"]!, "实际 RTSP 视频解码");
         var state = await fixture.Get("/camera/status");
         Assert.True((long)state["decoded"]! > 0);
+        fixture.AssertInstalledDecoder();
         Assert.True((bool)state["capabilities"]!["zoom"]!); Assert.True((bool)state["capabilities"]!["focus"]!);
         using (var capture = await fixture.Api.PostAsJsonAsync("/camera/capture", new { }))
         {
@@ -64,7 +65,12 @@ public sealed class CameraWorkflowTests(CameraFixture fixture)
         try
         {
             await page.AddInitScriptAsync("localStorage.setItem('exhibition-connection-v2',JSON.stringify({ip:'127.0.0.1'}))");
-            await page.GotoAsync(fixture.Origin + "/camera?role=controller");
+            if (fixture.InstalledApp == null) await page.GotoAsync(fixture.Origin + "/camera?role=controller");
+            else
+            {
+                await page.GotoAsync(fixture.Origin + "/?role=controller");
+                await page.GetByRole(AriaRole.Button, new() { Name = "拍照", Exact = true }).ClickAsync();
+            }
             await Expect(page.Locator(".camera-remote-link")).ToHaveTextAsync("已连接");
             var pad = page.Locator(".camera-remote-pad");
             var moves = fixture.Device.Operations.Count(operation => operation == "ContinuousMove");

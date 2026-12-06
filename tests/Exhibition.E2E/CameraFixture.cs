@@ -14,6 +14,7 @@ public sealed class CameraFixture : IAsyncLifetime
     public string Origin { get; } = Environment.GetEnvironmentVariable("E2E_DOTNET_ORIGIN") ?? "http://127.0.0.1:1440";
     public IPlaywright Playwright { get; private set; } = null!;
     public IBrowser Browser { get; private set; } = null!;
+    public string? InstalledApp { get; } = Environment.GetEnvironmentVariable("E2E_INSTALLED_APP");
     private Process? service;
     private readonly List<Task> output = [];
 
@@ -26,10 +27,17 @@ public sealed class CameraFixture : IAsyncLifetime
             try { reservation.Start(); } catch (System.Net.Sockets.SocketException) { throw new Exception($"测试端口 {port} 已占用；不连接或修改已有应用"); } finally { reservation.Stop(); }
         }
         await Device.StartAsync(Report);
-        var binary = Environment.GetEnvironmentVariable("E2E_NATIVE_BINARY") ?? throw new Exception("缺少 Rust 服务路径");
+        var binary = InstalledApp ?? Environment.GetEnvironmentVariable("E2E_NATIVE_BINARY") ?? throw new Exception("缺少 Rust 服务路径");
         var root = Path.Combine(Report, "camera-root-" + Guid.NewGuid().ToString("N")); Directory.CreateDirectory(root);
         var start = new ProcessStartInfo(binary) { RedirectStandardOutput = true, RedirectStandardError = true };
-        start.ArgumentList.Add("--camera"); start.ArgumentList.Add(root);
+        if (InstalledApp == null) { start.ArgumentList.Add("--camera"); start.ArgumentList.Add(root); }
+        else
+        {
+            if (!OperatingSystem.IsWindows()) throw new Exception("安装包摄像头验收必须在 Windows 执行");
+            foreach (var key in start.Environment.Keys.Where(key => key.Equals("PATH", StringComparison.OrdinalIgnoreCase)).ToArray()) start.Environment.Remove(key);
+            var system = Environment.GetEnvironmentVariable("SystemRoot") ?? throw new Exception("缺少 SystemRoot");
+            start.Environment["PATH"] = Path.Combine(system, "System32") + ";" + system;
+        }
         service = Process.Start(start)!;
         output.Add(CopyLog(service.StandardOutput, Path.Combine(Report, "rust-stdout.log")));
         output.Add(CopyLog(service.StandardError, Path.Combine(Report, "rust-stderr.log")));
@@ -39,6 +47,16 @@ public sealed class CameraFixture : IAsyncLifetime
     }
     private static async Task CopyLog(StreamReader source, string destination) { await using var target = new StreamWriter(destination); while (await source.ReadLineAsync() is { } line) { await target.WriteLineAsync(line); await target.FlushAsync(); } }
     public async Task<JsonObject> Get(string path) => (await Api.GetFromJsonAsync<JsonObject>(path))!;
+    public void AssertInstalledDecoder()
+    {
+        if (InstalledApp == null) return;
+        var expected = Path.GetFullPath(Path.Combine(Path.GetDirectoryName(InstalledApp)!, "tools", "ffmpeg", "bin", "ffmpeg.exe"));
+        var paths = new List<string>();
+        foreach (var process in Process.GetProcessesByName("ffmpeg"))
+            using (process) { if (process.MainModule?.FileName is { } path) paths.Add(Path.GetFullPath(path)); }
+        Assert.Contains(paths, path => path.Equals(expected, StringComparison.OrdinalIgnoreCase));
+        File.WriteAllText(Path.Combine(Report, "installed-camera-runtime.json"), System.Text.Json.JsonSerializer.Serialize(new { app = InstalledApp, decoder = expected, processes = paths, minimalSystemPath = true }));
+    }
     public static async Task Eventually(Func<Task<bool>> check, string condition, int seconds = 20)
     {
         var deadline = DateTime.UtcNow.AddSeconds(seconds);
