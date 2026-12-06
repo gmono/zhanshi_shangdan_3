@@ -131,6 +131,19 @@ public sealed class CameraWorkflowTests(CameraFixture fixture)
         }
         catch { await page.ScreenshotAsync(new() { Path = Path.Combine(fixture.Report, "camera-workflow-failed.png") }); throw; }
         finally { await context.Tracing.StopAsync(new() { Path = Path.Combine(fixture.Report, "camera-workflow-trace.zip") }); await context.CloseAsync(); }
+        // 切换到另一发现端点后重新测试并明确保存，旧配置不能继续作为当前设备。
+        var beforeSwitch = await fixture.Get("/camera/config");
+        config["servicePath"] = "/onvif/second";
+        using (var testedSwitch = await fixture.Api.PostAsJsonAsync("/camera/test-connection", new { config, revision = (long)beforeSwitch["revision"]! }))
+        {
+            Assert.True(testedSwitch.IsSuccessStatusCode, await testedSwitch.Content.ReadAsStringAsync());
+            Assert.Equal(beforeSwitch.ToJsonString(), (await fixture.Get("/camera/config")).ToJsonString());
+            var switchGrant = (await testedSwitch.Content.ReadFromJsonAsync<JsonObject>())!;
+            using var savedSwitch = await fixture.Api.PostAsJsonAsync("/camera/config", new { config, testToken = (string)switchGrant["testToken"]! });
+            Assert.True(savedSwitch.IsSuccessStatusCode, await savedSwitch.Content.ReadAsStringAsync());
+        }
+        Assert.Equal("/onvif/second", (string?)(await fixture.Get("/camera/config"))["config"]!["servicePath"]);
+        await CameraFixture.Eventually(async () => (bool)(await fixture.Get("/camera/status"))["streaming"]!, "切换设备后实际解码", 30);
         var persisted = (await fixture.Get("/camera/config")).ToJsonString();
         await fixture.RestartService();
         Assert.Equal(persisted, (await fixture.Get("/camera/config")).ToJsonString());
@@ -164,8 +177,21 @@ public sealed class CameraWorkflowTests(CameraFixture fixture)
                 var bounds = (await button.BoundingBoxAsync())!; Assert.True(bounds.Y + bounds.Height <= height);
             }
             var before = (await fixture.Get("/camera/config")).ToJsonString();
+            fixture.Device.Online = false;
             await settings.GetByRole(AriaRole.Button, new() { Name = "搜索摄像头", Exact = true }).ClickAsync();
             var modal = page.Locator("ion-modal");
+            await Expect(modal.GetByText("搜索中…", new() { Exact = true })).ToBeVisibleAsync();
+            await modal.GetByRole(AriaRole.Button, new() { Name = "关闭", Exact = true }).ClickAsync();
+            await Expect(page.Locator("ion-modal:visible")).ToHaveCountAsync(0);
+            // 关闭会取消控制端请求；Windows 已发出的三秒发现窗口可以自然结束。
+            await CameraFixture.Eventually(async () => { using var response = await fixture.Api.GetAsync("/camera/devices"); return response.StatusCode != HttpStatusCode.TooManyRequests; }, "取消后搜索服务释放");
+            await settings.GetByRole(AriaRole.Button, new() { Name = "搜索摄像头", Exact = true }).ClickAsync();
+            await Expect(modal.GetByText("未找到摄像头", new() { Exact = true })).ToBeVisibleAsync(new() { Timeout = 15000 });
+            Assert.Equal(before, (await fixture.Get("/camera/config")).ToJsonString());
+            await modal.GetByRole(AriaRole.Button, new() { Name = "关闭", Exact = true }).ClickAsync();
+            await Expect(page.Locator("ion-modal:visible")).ToHaveCountAsync(0);
+            fixture.Device.Online = true;
+            await settings.GetByRole(AriaRole.Button, new() { Name = "搜索摄像头", Exact = true }).ClickAsync();
             await Expect(modal.GetByText("前门摄像头", new() { Exact = true })).ToBeVisibleAsync(new() { Timeout = 15000 });
             await Expect(modal.GetByText("大厅摄像头", new() { Exact = true })).ToBeVisibleAsync();
             await modal.GetByText("大厅摄像头", new() { Exact = true }).ClickAsync();

@@ -25,6 +25,7 @@ public sealed class VirtualCamera : IAsyncDisposable
     private List<List<byte[]>> frames = [];
     public ConcurrentQueue<string> Operations { get; } = new();
     public ConcurrentQueue<string> Probes { get; } = new();
+    public ConcurrentQueue<string> ProbeInterfaces { get; } = new();
     public int HttpPort => ((IPEndPoint)http.LocalEndpoint).Port;
     public bool Online { get; set; } = true;
     public TimeSpan SoapResponseDelay { get; set; }
@@ -74,6 +75,7 @@ public sealed class VirtualCamera : IAsyncDisposable
             var id = root.Descendants().FirstOrDefault(element => element.Name.LocalName == "MessageID")?.Value;
             if (id == null) continue;
             Probes.Enqueue(id);
+            ProbeInterfaces.Enqueue(packet.RemoteEndPoint.Address.ToString());
             // 两台设备、重复响应和错误关联响应，用于验证多结果、去重与关联过滤。
             foreach (var item in new[] { ("前门摄像头", "/onvif/device_service", id), ("大厅摄像头", "/onvif/second", id), ("前门摄像头", "/onvif/device_service", id), ("无效关联", "/onvif/invalid", "urn:wrong") })
             {

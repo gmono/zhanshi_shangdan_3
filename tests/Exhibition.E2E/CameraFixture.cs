@@ -84,7 +84,7 @@ public sealed class CameraFixture : IAsyncLifetime
         Playwright?.Dispose();
         if (service != null && !service.HasExited) { service.Kill(entireProcessTree: true); await service.WaitForExitAsync(); }
         await Task.WhenAll(output);
-        await File.WriteAllTextAsync(Path.Combine(Report, "protocol-evidence.json"), System.Text.Json.JsonSerializer.Serialize(new { probes = Device.Probes.ToArray(), operations = Device.Operations.ToArray() }, new System.Text.Json.JsonSerializerOptions { WriteIndented = true }));
+        await File.WriteAllTextAsync(Path.Combine(Report, "protocol-evidence.json"), System.Text.Json.JsonSerializer.Serialize(new { probes = Device.Probes.ToArray(), probeInterfaces = Device.ProbeInterfaces.Distinct().ToArray(), operations = Device.Operations.ToArray() }, new System.Text.Json.JsonSerializerOptions { WriteIndented = true }));
         await Device.DisposeAsync(); Api.Dispose(); service?.Dispose();
     }
 }
