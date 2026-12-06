@@ -27,6 +27,8 @@ use tower_http::cors::CorsLayer;
 
 #[path = "camera_settings.rs"]
 mod settings;
+#[path = "camera_onvif.rs"]
+mod onvif;
 #[path = "final_preview.rs"]
 mod final_preview;
 static SERVICE: OnceLock<Arc<CameraService>> = OnceLock::new();
@@ -35,6 +37,12 @@ const SSRC: u32 = 0x4d3d;
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct CameraConfig {
+    pub protocol: String,
+    pub onvif_port: u16,
+    pub onvif_tls: bool,
+    pub service_path: String,
+    pub username: String,
+    pub onvif: onvif::Session,
     pub enabled: bool,
     pub revision: u64,
     pub sip_bind: String,
@@ -55,6 +63,7 @@ pub struct CameraConfig {
 impl Default for CameraConfig {
     fn default() -> Self {
         Self {
+            protocol: "gb28181".into(), onvif_port: 80, onvif_tls:false, service_path: "/onvif/device_service".into(), username: String::new(), onvif: onvif::Session::default(),
             enabled: false,
             revision: 0,
             sip_bind: "0.0.0.0:5060".into(),
@@ -124,6 +133,7 @@ struct CameraStatus {
     streaming: bool,
     frames: u64,
     decoded: u64,
+    error: String,
 }
 
 struct CameraFrame { bytes: Vec<u8>, width: u32, height: u32, revision: u64, decoded_at: std::time::Instant }
@@ -140,7 +150,8 @@ pub struct CameraService {
 
 impl CameraService {
     pub fn latest_frame(&self) -> Option<Vec<u8>> {
-        self.latest.lock().ok()?.as_ref().map(|frame| frame.bytes.clone())
+        let revision = self.config_snapshot().revision;
+        self.latest.lock().ok()?.as_ref().filter(|frame| frame.revision == revision && frame.decoded_at.elapsed() < Duration::from_secs(2)).map(|frame| frame.bytes.clone())
     }
     pub fn dimensions(&self) -> (u32, u32) {
         let config = self.config.read().unwrap_or_else(|p| p.into_inner());
@@ -150,11 +161,15 @@ impl CameraService {
         self.config.read().unwrap_or_else(|p| p.into_inner()).clone()
     }
     pub fn status(&self) -> Value {
-        let status = self.status.lock().unwrap_or_else(|p| p.into_inner());
         let config = self.config_snapshot();
+        let fresh = self.latest.lock().unwrap_or_else(|p| p.into_inner()).as_ref().is_some_and(|frame| frame.revision == config.revision && frame.decoded_at.elapsed() < Duration::from_secs(2));
+        let status = self.status.lock().unwrap_or_else(|p| p.into_inner());
         json!({
             "registered": status.registered,
-            "streaming": status.streaming,
+            "streaming": fresh,
+            "connected": fresh,
+            "error": status.error,
+            "capabilities": {"zoom": if config.protocol == "onvif" {config.onvif.zoom} else {true}, "focus": if config.protocol == "onvif" {config.onvif.focus} else {true}},
             "frames": status.frames,
             "decoded": status.decoded,
             "width": config.width,
@@ -379,10 +394,11 @@ async fn run_platform(service: Arc<CameraService>, rtp: Arc<UdpSocket>, nals: br
                         let _ = sip.send_to(response.as_bytes(), peer).await;
                         if authorized {
                             let candidate = service.settings.pending(peer, &stored).unwrap_or_else(|| settings::ConnectionInput {
+                                protocol: "gb28181".into(), onvif_port:80, onvif_tls:false, service_path:"/onvif/device_service".into(), username:String::new(), profile_token:String::new(),
                                 address: peer.ip().to_string(), sip_port: peer.port(), device_id: stored.device_id.clone(),
                                 channel_id: stored.channel_id.clone(), password: stored.password.clone(),
                             });
-                            saved_session = stored.enabled && candidate.device_id == stored.device_id
+                            saved_session = stored.protocol == "gb28181" && stored.enabled && candidate.device_id == stored.device_id
                                 && candidate.channel_id == stored.channel_id && settings::selected_address(&stored, peer);
                             config = stored.clone();
                             config.enabled = true;
@@ -546,6 +562,8 @@ async fn focus(State(service): State<Arc<CameraService>>, Json(body): Json<Value
         "stop" => Command::StopFocus,
         _ => return (StatusCode::BAD_REQUEST, Json(json!({"message":"action 必须是 near、far 或 stop"}))),
     };
+    let config = service.config_snapshot();
+    if config.protocol == "onvif" { return onvif_control(&config, "focus", action, speed).await; }
     if action != "stop" && !service.status.lock().unwrap_or_else(|p| p.into_inner()).registered {
         return (StatusCode::SERVICE_UNAVAILABLE, Json(json!({"message":"摄像机尚未注册"})));
     }
@@ -564,6 +582,8 @@ async fn zoom(State(service): State<Arc<CameraService>>, Json(body): Json<Value>
         "stop" => Command::StopZoom,
         _ => return (StatusCode::BAD_REQUEST, Json(json!({"message":"action 必须是 in、out 或 stop"}))),
     };
+    let config = service.config_snapshot();
+    if config.protocol == "onvif" { return onvif_control(&config, "zoom", action, speed).await; }
     if action != "stop" && !service.status.lock().unwrap_or_else(|p| p.into_inner()).registered {
         return (StatusCode::SERVICE_UNAVAILABLE, Json(json!({"message":"摄像机尚未注册"})));
     }
@@ -573,12 +593,76 @@ async fn zoom(State(service): State<Arc<CameraService>>, Json(body): Json<Value>
     (StatusCode::OK, Json(json!({"ok":true})))
 }
 
+async fn onvif_control(config: &CameraConfig, axis: &str, action: &str, speed: u8) -> (StatusCode, Json<Value>) {
+    if !config.enabled { return (StatusCode::SERVICE_UNAVAILABLE, Json(json!({"message":"摄像头未连接"}))); }
+    match onvif::control(config, axis, action, speed).await {
+        Ok(()) => (StatusCode::OK, Json(json!({"ok":true}))),
+        Err(error) => (StatusCode::BAD_GATEWAY, Json(json!({"message":error}))),
+    }
+}
+
+fn rtsp_command(config: &CameraConfig) -> Result<ProcessCommand, String> {
+    let url = onvif::stream_url(config)?;
+    let mut command = config.ffmpeg_command().map_err(|_| "找不到摄像头视频组件")?;
+    command.args(["-hide_banner", "-loglevel", "error", "-nostdin", "-rtsp_transport", "tcp", "-rw_timeout", "5000000", "-i", &url, "-an"]);
+    // 不将 FFmpeg stderr 转给客户或日志，避免其 URL 中含设备密码。
+    command.stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::null());
+    Ok(command)
+}
+
+async fn verify_stream(config: &CameraConfig) -> Result<(), String> {
+    let mut command = rtsp_command(config)?;
+    command.args(["-vf", "scale=16:16", "-frames:v", "1", "-pix_fmt", "yuv420p", "-f", "rawvideo", "pipe:1"]);
+    let output = tokio::time::timeout(Duration::from_secs(8), command.output()).await;
+    match output {
+        Ok(Ok(output)) if output.status.success() && output.stdout.len() == 384 => Ok(()),
+        _ => Err("摄像头视频连接失败，请检查账号、通道和取流权限".into()),
+    }
+}
+
+async fn run_onvif_decoder(service: &Arc<CameraService>, current: &CameraConfig, revision: &mut tokio::sync::watch::Receiver<u64>) {
+    let result = async {
+        let mut command = rtsp_command(current)?;
+        command.args(["-vf", &format!("scale={}:{}", current.width, current.height), "-pix_fmt", "yuv420p", "-f", "rawvideo", "pipe:1"]);
+        let mut child = command.spawn().map_err(|_| "摄像头视频组件启动失败".to_owned())?;
+        let mut output = child.stdout.take().ok_or("摄像头视频输出不可用")?;
+        let mut frame = vec![0u8; current.width as usize * current.height as usize * 3 / 2];
+        loop {
+            tokio::select! {
+                changed = revision.changed() => { let _ = changed; let _ = child.kill().await; return Ok(()); },
+                received = tokio::time::timeout(Duration::from_secs(8), output.read_exact(&mut frame)) => {
+                    match received {
+                        Ok(Ok(_)) => {
+                            *service.latest.lock().unwrap_or_else(|p| p.into_inner()) = Some(CameraFrame { bytes:frame.clone(), width:current.width, height:current.height, revision:current.revision, decoded_at:std::time::Instant::now() });
+                            let mut status = service.status.lock().unwrap_or_else(|p| p.into_inner());
+                            status.registered = true; status.streaming = true; status.decoded += 1; status.frames += 1; status.error.clear();
+                        },
+                        _ => { let _ = child.kill().await; return Err("摄像头视频连接中断".to_owned()); },
+                    }
+                }
+            }
+        }
+    };
+    if let Err(error) = result.await {
+        if service.config_snapshot().revision == current.revision {
+            let mut status = service.status.lock().unwrap_or_else(|p| p.into_inner());
+            status.registered = false; status.streaming = false; status.error = error;
+        }
+    }
+    *service.latest.lock().unwrap_or_else(|p| p.into_inner()) = None;
+    tokio::select! { _ = tokio::time::sleep(Duration::from_secs(1)) => {}, _ = revision.changed() => {} }
+}
+
 async fn run_decoder(service: Arc<CameraService>, nals: broadcast::Sender<Vec<u8>>) {
     let mut revision = service.settings.revision.subscribe();
     loop {
         let current = service.config_snapshot();
         if !current.enabled {
             tokio::time::sleep(Duration::from_millis(250)).await;
+            continue;
+        }
+        if current.protocol == "onvif" {
+            run_onvif_decoder(&service, &current, &mut revision).await;
             continue;
         }
         let frame_len = (current.width * current.height * 3 / 2) as usize;

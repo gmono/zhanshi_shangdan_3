@@ -25,7 +25,7 @@ export function PrinterSettings({ api = nativePrinterApi }: { api?: PrinterApi }
     void api.load().then(config => {
       if (epoch.current !== id) return;
       current.current = config || { ...emptyPrinter }; setDraft(current.current);
-      setMessage(config ? '已读取保存的打印机' : '请选择或填写打印机');
+      setMessage('');
     }).catch(reason => { if (epoch.current === id) { setError(true); setMessage(String(reason instanceof Error ? reason.message : reason)); } })
       .finally(() => { if (epoch.current === id) setPhase('ready'); });
     return cancelRequests;
@@ -35,7 +35,7 @@ export function PrinterSettings({ api = nativePrinterApi }: { api?: PrinterApi }
     const timer = setTimeout(() => { invalidate(); setPhase('ready'); setMessage('连接测试已过期，请重新测试'); }, Math.max(0, grant.expires - Date.now()));
     return () => clearTimeout(timer);
   }, [grant, invalidate]);
-  const change = (config: PrinterConfig) => { invalidate(); current.current = config; setDraft(config); setCapabilities(undefined); setPhase('ready'); setError(false); setMessage('尚未保存，请测试连接后保存'); };
+  const change = (config: PrinterConfig) => { invalidate(); current.current = config; setDraft(config); setCapabilities(undefined); setPhase('ready'); setError(false); setMessage(''); };
   const discover = async () => {
     const id = ++searchEpoch.current; setShowSearch(true); setSearching(true); setDevices([]); setSearchMessage('');
     try { const result = await api.discover(); if (searchEpoch.current === id) { setDevices(result); setSearchMessage(result.length ? '' : '未找到打印机，请确认设备在线、已启用 IPP/AirPrint，或手动填写地址'); } }
@@ -51,7 +51,7 @@ export function PrinterSettings({ api = nativePrinterApi }: { api?: PrinterApi }
       if (epoch.current !== id) return;
       if (!result.testToken || !Number.isFinite(result.expiresInMs) || result.expiresInMs <= 0) throw Error('打印机测试响应无效');
       setGrant({ token: result.testToken, fingerprint: JSON.stringify(config), expires: Date.now() + result.expiresInMs });
-      setCapabilities(result.capabilities); setPhase('passed'); setMessage('测试通过，请点击保存打印机');
+      setCapabilities(result.capabilities); setPhase('passed'); setMessage('连接成功');
     } catch (reason) { if (epoch.current === id) { setPhase('ready'); setError(true); setMessage(reason instanceof Error ? reason.message : String(reason)); } }
   };
   const save = async () => {
@@ -62,7 +62,6 @@ export function PrinterSettings({ api = nativePrinterApi }: { api?: PrinterApi }
   };
   const locked = phase === 'loading' || phase === 'saving';
   return <section className="printer-settings" aria-label="打印机设置">
-    <h2>打印机</h2>
     <IonList inset className="settings-list">
       <IonItem><IonLabel>局域网打印机</IonLabel><IonButton type="button" slot="end" fill="outline" disabled={locked || searching} onClick={() => void discover()}>搜索打印机</IonButton></IonItem>
       <IonItem><IonInput label="打印机名称" labelPlacement="stacked" value={draft.name} disabled={locked} maxlength={160} onIonInput={event => change({ ...current.current, name: event.detail.value || '' })} /></IonItem>

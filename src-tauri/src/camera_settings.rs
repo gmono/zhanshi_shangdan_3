@@ -1,4 +1,4 @@
-//! 相机配置事务：发现仅展示注册记录；测试不改变当前配置；凭短期测试令牌显式保存。
+//! 相机配置事务：主动发现与 GB 注册目录合并；凭短期测试令牌显式保存。
 use super::*;
 use std::collections::HashMap;
 use std::time::Instant;
@@ -10,12 +10,27 @@ const DEVICE_TTL: Duration = Duration::from_secs(3600);
 #[derive(Clone, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(super) struct ConnectionInput {
+    #[serde(default = "default_protocol")]
+    pub protocol: String,
     pub address: String,
     pub sip_port: u16,
     pub device_id: String,
     pub channel_id: String,
     pub password: String,
+    #[serde(default = "default_onvif_port")]
+    pub onvif_port: u16,
+    #[serde(default)]
+    pub onvif_tls: bool,
+    #[serde(default = "default_service_path")]
+    pub service_path: String,
+    #[serde(default)]
+    pub username: String,
+    #[serde(default)]
+    pub profile_token: String,
 }
+pub(super) fn default_protocol() -> String { "gb28181".into() }
+pub(super) fn default_onvif_port() -> u16 { 80 }
+pub(super) fn default_service_path() -> String { "/onvif/device_service".into() }
 
 impl ConnectionInput {
     pub fn validate(&self) -> Result<(), String> {
@@ -23,6 +38,13 @@ impl ConnectionInput {
         if ip.is_unspecified() || ip.is_multicast() || ip.is_broadcast() {
             return Err("摄像头地址不能是未指定地址、组播地址或广播地址".into());
         }
+        if self.protocol == "onvif" {
+            if self.onvif_port == 0 { return Err("摄像头服务端口必须在 1 到 65535 之间".into()); }
+            if !self.service_path.starts_with('/') || self.service_path.len() > 1024 || self.service_path.chars().any(char::is_control) { return Err("摄像头服务路径无效".into()); }
+            if self.username.len() > 128 || self.username.chars().any(char::is_control) || self.password.len() > 128 || self.password.chars().any(char::is_control) || self.profile_token.len() > 1024 { return Err("摄像头账号或通道无效".into()); }
+            return Ok(());
+        }
+        if self.protocol != "gb28181" { return Err("未知的摄像头接入方式".into()); }
         if self.sip_port == 0 { return Err("SIP 端口必须在 1 到 65535 之间".into()); }
         for (label, value) in [("设备 ID", &self.device_id), ("通道 ID", &self.channel_id)] {
             if value.len() != 20 || !value.bytes().all(|byte| byte.is_ascii_digit()) {
@@ -36,8 +58,10 @@ impl ConnectionInput {
     }
     pub fn peer(&self) -> SocketAddr { SocketAddr::new(self.address.parse().expect("已校验地址"), self.sip_port) }
     fn matches_config(&self, config: &CameraConfig) -> bool {
-        self.address == config.camera_address && self.sip_port == config.camera_port
+        self.protocol == config.protocol && self.address == config.camera_address
+            && (if self.protocol == "onvif" { self.onvif_port == config.onvif_port && self.onvif_tls == config.onvif_tls && self.service_path == config.service_path && self.username == config.username } else { self.sip_port == config.camera_port
             && self.device_id == config.device_id && self.channel_id == config.channel_id
+            })
     }
     fn resolve(mut self, config: &CameraConfig) -> Self {
         self.address = self.address.trim().to_string();
@@ -61,6 +85,7 @@ struct Grant {
     input: ConnectionInput,
     revision: u64,
     issued: Instant,
+    session: Option<onvif::Session>,
 }
 pub(super) struct Settings {
     pub nonce: String,
@@ -118,7 +143,7 @@ impl Settings {
         let observation = &mut observations[index];
         observation.seen = Instant::now();
         if auth.is_some() { observation.auth = auth; }
-        let accepted_saved = config.enabled && id == config.device_id && selected_address(config, peer)
+        let accepted_saved = config.protocol == "gb28181" && config.enabled && id == config.device_id && selected_address(config, peer)
             && observation.auth.as_ref().is_some_and(|auth| digest_matches(auth, id, &config.password, &config.platform_domain, &self.nonce));
         let accepted_pending = self.pending.lock().unwrap_or_else(|p| p.into_inner()).iter()
             .filter(|(input, issued)| issued.elapsed() < TEST_TTL && input.peer() == peer && input.device_id == id)
@@ -154,7 +179,7 @@ impl Settings {
     }
     pub fn active_peer(&self, config: &CameraConfig) -> Option<SocketAddr> {
         self.observations.lock().unwrap_or_else(|p| p.into_inner()).iter().find(|item| {
-            config.enabled && item.device_id == config.device_id && selected_address(config, item.peer) && item.seen.elapsed() < DEVICE_TTL
+            config.protocol == "gb28181" && config.enabled && item.device_id == config.device_id && selected_address(config, item.peer) && item.seen.elapsed() < DEVICE_TTL
                 && item.auth.as_ref().is_some_and(|auth| digest_matches(auth, &config.device_id, &config.password, &config.platform_domain, &self.nonce))
         }).map(|item| item.peer)
     }
@@ -163,19 +188,19 @@ impl Settings {
         let devices: Vec<Value> = observations.iter().filter(|item| item.seen.elapsed() < DEVICE_TTL).flat_map(|item| {
             let channels = if item.channels.is_empty() { vec![(item.device_id.clone(), "UNKNOWN".into())] } else { item.channels.clone() };
             channels.into_iter().map(|(channel, state)| json!({
-                "address": item.peer.ip().to_string(), "sipPort": item.peer.port(), "deviceId": item.device_id,
+                "protocol": "gb28181", "name": item.device_id, "address": item.peer.ip().to_string(), "sipPort": item.peer.port(), "deviceId": item.device_id,
                 "channelId": channel, "online": state == "ON", "registered": item.auth.is_some(),
                 "selected": config.enabled && config.device_id == item.device_id && selected_address(config, item.peer),
             })).collect::<Vec<_>>()
         }).collect();
-        json!({"devices": devices, "discovery": "registration-catalog", "message": "仅列出已向本平台发起注册的摄像头；未发现时请手动填写，并在摄像头端配置本平台。"})
+        json!({"devices": devices})
     }
-    fn issue(&self, input: ConnectionInput, revision: u64) -> Result<String, String> {
+    fn issue(&self, input: ConnectionInput, revision: u64, session: Option<onvif::Session>) -> Result<String, String> {
         let mut grants = self.grants.lock().unwrap_or_else(|p| p.into_inner());
         grants.retain(|_, grant| grant.issued.elapsed() < TEST_TTL);
         if grants.len() >= 64 { return Err("相机测试过于频繁，请稍后重试".into()); }
         let token = random_id()?;
-        grants.insert(token.clone(), Grant { input, revision, issued: Instant::now() });
+        grants.insert(token.clone(), Grant { input, revision, issued: Instant::now(), session });
         Ok(token)
     }
 }
@@ -195,13 +220,19 @@ pub(super) async fn read_config(State(service): State<Arc<CameraService>>) -> im
     let config = service.config_snapshot();
     Json(json!({
         "enabled": config.enabled, "revision": config.revision,
-        "config": {"address": config.camera_address, "sipPort": config.camera_port, "deviceId": config.device_id, "channelId": config.channel_id, "password": ""},
+        "config": {"protocol":config.protocol,"address": config.camera_address, "sipPort": config.camera_port, "deviceId": config.device_id, "channelId": config.channel_id, "password": "", "onvifPort":config.onvif_port, "onvifTls":config.onvif_tls, "servicePath":config.service_path, "username":config.username, "profileToken":config.onvif.profile},
         "hasPassword": config.enabled && !config.password.is_empty(),
         "platform": {"id": config.platform_id, "domain": config.platform_domain, "sipPort": service.sip.local_addr().map(|a| a.port()).unwrap_or(5060)},
     }))
 }
 pub(super) async fn discover(State(service): State<Arc<CameraService>>) -> impl IntoResponse {
-    Json(service.settings.devices(&service.config_snapshot()))
+    static SEARCH: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1);
+    let Ok(_permit) = SEARCH.try_acquire() else { return failure(StatusCode::TOO_MANY_REQUESTS, "正在搜索摄像头"); };
+    let mut result = service.settings.devices(&service.config_snapshot());
+    match onvif::discover().await {
+        Ok(devices) => { result["devices"].as_array_mut().unwrap().extend(devices); result["message"] = json!(""); result["discovery"] = json!("onvif-ws-discovery+gb28181"); (StatusCode::OK, Json(result)) },
+        Err(error) => failure(StatusCode::SERVICE_UNAVAILABLE, &error),
+    }
 }
 
 async fn probe(service: &CameraService, input: &ConnectionInput) -> Result<(), String> {
@@ -250,11 +281,25 @@ pub(super) async fn test_connection(State(service): State<Arc<CameraService>>, J
     if base.revision != request.revision { return failure(StatusCode::CONFLICT, "其他平板已修改配置，请重新加载并测试"); }
     let input = request.config.resolve(&base);
     if let Err(error) = input.validate() { return failure(StatusCode::BAD_REQUEST, &error); }
-    service.settings.add_pending(input.clone());
-    if let Err(error) = probe(&service, &input).await { return failure(StatusCode::BAD_GATEWAY, &error); }
+    let (session, profiles) = if input.protocol == "onvif" {
+        let connection = tokio::time::timeout(Duration::from_secs(25), onvif::connect(&input)).await;
+        match connection {
+            Ok(Ok((session, profiles))) => {
+                let mut candidate = base.clone(); candidate.username = input.username.clone(); candidate.password = input.password.clone(); candidate.onvif = session.clone();
+                if let Err(error) = verify_stream(&candidate).await { return failure(StatusCode::BAD_GATEWAY, &error); }
+                (Some(session), profiles)
+            },
+            Ok(Err(error)) => return failure(StatusCode::BAD_GATEWAY, &error),
+            Err(_) => return failure(StatusCode::GATEWAY_TIMEOUT, "摄像头连接超时"),
+        }
+    } else {
+        service.settings.add_pending(input.clone());
+        if let Err(error) = probe(&service, &input).await { return failure(StatusCode::BAD_GATEWAY, &error); }
+        (None, Vec::new())
+    };
     if service.config_snapshot().revision != base.revision { return failure(StatusCode::CONFLICT, "测试期间配置已改变，请重新测试"); }
-    match service.settings.issue(input, base.revision) {
-        Ok(token) => (StatusCode::OK, Json(json!({"ok": true, "testToken": token, "expiresInMs": TEST_TTL.as_millis(), "message": "注册认证和在线通道目录验证通过；尚未保存，请点击保存。"}))),
+    match service.settings.issue(input, base.revision, session) {
+        Ok(token) => (StatusCode::OK, Json(json!({"ok": true, "testToken": token, "expiresInMs": TEST_TTL.as_millis(), "message": "连接成功", "profiles": profiles}))),
         Err(error) => failure(StatusCode::TOO_MANY_REQUESTS, &error),
     }
 }
@@ -272,6 +317,13 @@ impl CameraService {
         }
         let mut next = current.clone();
         next.enabled = true;
+        next.protocol = input.protocol;
+        next.onvif_port = input.onvif_port;
+        next.onvif_tls = input.onvif_tls;
+        next.service_path = input.service_path;
+        next.username = input.username;
+        next.onvif = grant.session.clone().unwrap_or_default();
+        if next.protocol == "onvif" { next.width = next.onvif.width; next.height = next.onvif.height; }
         next.camera_address = input.address;
         next.camera_port = input.sip_port;
         next.device_id = input.device_id;

@@ -106,7 +106,6 @@ export function BaiduCloudSettings({ api = nativeBaiduCloudApi }: { api?: BaiduC
     placeholder={key !== 'appId' && saved.configured ? '已保存，留空保留' : undefined}
     onIonInput={event => change({ ...current.current, [key]: event.detail.value || '' })} /></IonItem>;
   return <section className="baidu-cloud-settings" aria-label="百度云配置">
-    <h2>百度云配置</h2>
     <IonList inset className="settings-list">
       <IonItem lines="none"><IonIcon slot="start" icon={cloudOutline} /><IonLabel>人像分割</IonLabel>
         <IonButton type="button" slot="end" fill="outline" disabled={locked} onClick={() => fileInput.current?.click()}><IonIcon slot="start" icon={documentAttachOutline} />导入 JSON</IonButton>

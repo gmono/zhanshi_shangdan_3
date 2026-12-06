@@ -6,6 +6,47 @@ on:
   pull_request:
   workflow_dispatch:
 jobs:
+  camera-e2e:
+    name: 真实摄像头协议与平板界面 xUnit E2E
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      DOTNET_CLI_HOME: ${{ github.workspace }}/tmp/dotnet-e2e/cli
+      DOTNET_GENERATE_ASPNET_CERTIFICATE: 'false'
+      NUGET_PACKAGES: ${{ github.workspace }}/tmp/dotnet-e2e/packages
+      PLAYWRIGHT_BROWSERS_PATH: ${{ github.workspace }}/tmp/dotnet-e2e/browsers
+      CARGO_TARGET_DIR: ${{ github.workspace }}/tmp/native-test-target
+      E2E_NATIVE_BINARY: ${{ github.workspace }}/tmp/native-test-target/debug/exhibition-resource-test-server
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.12.1
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: tests/native -> ../../tmp/native-test-target
+      - run: sudo apt-get update && sudo apt-get install -y ffmpeg
+      - run: pnpm install --frozen-lockfile
+      - run: cargo test --locked --manifest-path tests/native/Cargo.toml
+      - run: cargo build --locked --manifest-path tests/native/Cargo.toml
+      - run: dotnet build tests/Exhibition.E2E/Exhibition.E2E.csproj --artifacts-path tmp/dotnet-e2e/build
+      - run: pwsh tmp/dotnet-e2e/build/bin/Exhibition.E2E/debug/playwright.ps1 install --with-deps chromium
+      - run: pnpm test:e2e:dotnet
+      - name: 保存协议、解码和界面测试证据
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: camera-xunit-e2e
+          path: |
+            tmp/dotnet-e2e/results/
   frontend:
     runs-on: ubuntu-latest
     steps:

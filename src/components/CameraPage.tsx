@@ -3,6 +3,7 @@ import { IonButton, IonIcon } from '@ionic/react';
 import { arrowBackOutline, cameraOutline } from 'ionicons/icons';
 import { invoke, isTauri } from '@tauri-apps/api/core';
 import { createCameraRenderer, type CameraRenderer } from './cameraRenderer';
+import { useCameraStatus } from './useCameraStatus';
 
 interface Props {
   controller: boolean;
@@ -13,13 +14,12 @@ interface Props {
   onCapture?: () => Promise<void>;
 }
 
-const labels = { near: '近焦', far: '远焦', in: '放大', out: '缩小' } as const;
 interface SharedBufferEvent { getBuffer: () => ArrayBuffer; additionalData: string }
 interface WebViewBridge {
   addEventListener(name: string, handler: (event: SharedBufferEvent) => void): void;
   removeEventListener(name: string, handler: (event: SharedBufferEvent) => void): void;
 }
-type Action = keyof typeof labels;
+type Action = 'near' | 'far' | 'in' | 'out';
 type Axis = 'focus' | 'zoom';
 const keyCommands = {
   ArrowLeft: { action: 'out', axis: 'zoom' },
@@ -30,10 +30,9 @@ const keyCommands = {
 interface DragState { pointerId: number | null; startX: number; startY: number; startSpread: { zoom: number; focus: number }; action: Action | null; axis: Axis | null; speed: number; lastSentAt: number }
 
 export function CameraPage({ controller, host, onBack, disabled = false, capturing = false, onCapture }: Props) {
-  const [status, setStatus] = useState(controller ? '鼠标或触控拖动调节镜头' : '正在等待相机画面…');
+  const cameraStatus = useCameraStatus(host, !disabled);
   const [error, setError] = useState('');
   const [live, setLive] = useState(false);
-  const [testFrame, setTestFrame] = useState(false);
   const [dragging, setDragging] = useState(false);
   const [spread, setSpread] = useState({ zoom: 0.5, focus: 0.5 });
   const [activeAxis, setActiveAxis] = useState<Axis | null>(null);
@@ -43,9 +42,30 @@ export function CameraPage({ controller, host, onBack, disabled = false, capturi
   const drag = useRef<DragState>({ pointerId: null, startX: 0, startY: 0, startSpread: { zoom: 0.5, focus: 0.5 }, action: null, axis: null, speed: 0, lastSentAt: 0 });
   const commandQueue = useRef<Promise<void>>(Promise.resolve());
   const keyAction = useRef<Action | null>(null);
+  const lastControl = useRef<{ host: string; axis: Axis } | null>(null);
+  const controlEpoch = useRef(0);
+  const [bufferRevision, setBufferRevision] = useState(-1);
 
   useEffect(() => {
-    if (controller || !isTauri()) return;
+    if (!controller && cameraStatus.value && cameraStatus.value.revision !== bufferRevision) setBufferRevision(cameraStatus.value.revision);
+  }, [controller, cameraStatus.value, bufferRevision]);
+
+  useEffect(() => {
+    const stop = () => {
+      ++controlEpoch.current;
+      const active = lastControl.current;
+      if (!active) return;
+      lastControl.current = null;
+      void fetch(`http://${active.host}:1422/camera/${active.axis}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'stop' }), keepalive: true }).catch(() => undefined);
+    };
+    if (disabled) stop();
+    window.addEventListener('blur', stop);
+    document.addEventListener('visibilitychange', stop);
+    return () => { stop(); window.removeEventListener('blur', stop); document.removeEventListener('visibilitychange', stop); };
+  }, [host, disabled]);
+
+  useEffect(() => {
+    if (controller || !isTauri() || bufferRevision < 0) return;
     const webview = (window as unknown as { chrome?: { webview?: WebViewBridge } }).chrome?.webview;
     if (!webview) return;
     const onBuffer = (event: SharedBufferEvent) => {
@@ -54,9 +74,7 @@ export function CameraPage({ controller, host, onBack, disabled = false, capturi
         if (!canvas.current) return;
         renderer.current?.dispose();
         renderer.current = createCameraRenderer(canvas.current, event.getBuffer(), meta, source => {
-          setLive(true);
-          setTestFrame(source === 0);
-          setStatus(source === 1 ? '相机画面' : '测试画面（等待 GB28181 摄像机）');
+          setLive(source === 1);
         });
       } catch (reason) {
         setError(`共享画面初始化失败：${reason instanceof Error ? reason.message : String(reason)}`);
@@ -69,28 +87,32 @@ export function CameraPage({ controller, host, onBack, disabled = false, capturi
       renderer.current?.dispose();
       renderer.current = null;
     };
-  }, [controller]);
+  }, [controller, bufferRevision]);
 
   const sendControl = (action: Action | 'stop', axis: Axis, speed = 64) => {
     if (!controller || !host) return Promise.resolve();
+    const epoch = controlEpoch.current;
     const execute = async () => {
+      if (epoch !== controlEpoch.current) return;
       setError('');
-      if (action !== 'stop') setStatus(`正在${labels[action]}…`);
+      const abort = new AbortController();
+      const timeout = setTimeout(() => abort.abort(), 4000);
       try {
+        if (action !== 'stop') lastControl.current = { host, axis };
         const response = await fetch(`http://${host}:1422/camera/${axis}`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ action, speed }),
+          signal: abort.signal,
         });
         if (!response.ok) {
           const body = await response.json().catch(() => ({} as { message?: string }));
           throw new Error(body.message || `HTTP ${response.status}`);
         }
-        setStatus(action === 'stop' ? '已停止镜头调节' : `${labels[action]}已发送`);
+        if (action === 'stop' && lastControl.current?.axis === axis) lastControl.current = null;
       } catch (reason) {
         setError(`控制失败：${reason instanceof Error ? reason.message : String(reason)}`);
-        setStatus('相机控制服务未连接');
-      }
+      } finally { clearTimeout(timeout); }
     };
     const queued = commandQueue.current.then(execute, execute);
     commandQueue.current = queued.catch(() => undefined);
@@ -204,7 +226,7 @@ export function CameraPage({ controller, host, onBack, disabled = false, capturi
           <IonIcon slot="start" icon={arrowBackOutline} />返回
         </IonButton>
         <h1>拍照</h1>
-        <span className={`camera-remote-link${error ? ' is-error' : host ? ' is-ready' : ''}`} role="status"><i />{error ? '控制连接异常' : host ? '等待摄像头' : '未连接大屏'}</span>
+        <span className={`camera-remote-link${error || cameraStatus.failed ? ' is-error' : cameraStatus.connected ? ' is-ready' : ''}`} role="status"><i />{error ? '控制连接异常' : cameraStatus.message}</span>
       </header>
       <section className="camera-remote-console" aria-label="鼠标或触控滑动镜头控制台">
         <div className={`camera-remote-pad${dragging ? ' is-dragging' : ''}${!host || disabled ? ' is-disabled' : ''}`} role="application" aria-label="镜头遥控区：左右滑动调节变倍，上下滑动调节焦点；键盘方向键也可操作" aria-disabled={!host || disabled} tabIndex={host && !disabled ? 0 : -1} data-control-action={feedback?.action ?? 'stop'} data-control-speed={feedback?.speed ?? 0}
@@ -227,13 +249,12 @@ export function CameraPage({ controller, host, onBack, disabled = false, capturi
       {error && <p className="camera-remote-status is-error" role="alert">{error}</p>}
     </main> : <div className="camera-view" aria-label="相机画面">
       <canvas ref={canvas} className="camera-canvas" width={1280} height={720} />
-      {(!live || testFrame) && <div className="camera-waiting">
+      {(!live || !cameraStatus.connected) && <div className="camera-waiting">
         <IonIcon icon={cameraOutline} />
         <strong>相机画面</strong>
-        <span>{status}</span>
+        <span>{cameraStatus.message}</span>
         {error && <small className="camera-error" role="alert">{error}</small>}
       </div>}
-      {live && testFrame && <div className="camera-test-badge">测试画面 · 等待 GB28181 摄像机</div>}
     </div>}
   </div>;
 }

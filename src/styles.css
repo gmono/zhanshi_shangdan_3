@@ -96,9 +96,12 @@ button:focus-visible, a:focus-visible, ion-button:focus-visible { outline: 2px s
 .baidu-cloud-message.is-error { color: #efb2a7; }
 .camera-settings-section { width: min(680px, 100%); margin: 0 auto; padding: 0 18px 32px; }
 .camera-settings-section > h2 { margin: 0 0 10px; font-size: 18px; }
-.camera-settings-hint { color: var(--app-muted); font-size: 13px; line-height: 1.6; overflow-wrap: anywhere; }
+.camera-field-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.camera-field-grid ion-item { min-width: 0; }
+.camera-field-grid ion-select { width: 100%; min-height: 64px; }
+@media (max-width: 600px) { .camera-field-grid { grid-template-columns: 1fr; } }
 .settings-content .camera-settings-section .camera-settings-form { width: 100%; }
-.camera-settings { margin-top: 16px; }
+.camera-settings { margin-top: 0; }
 .camera-settings ion-item:first-child ion-label p { line-height: 1.5; }
 .camera-settings-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 12px; }
 .camera-settings-actions ion-button { margin: 0; min-height: 48px; --border-radius: 12px; }

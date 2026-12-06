@@ -20,7 +20,7 @@ test('设置页打印机可搜索、选择、测试后明确保存，修改后�
   await expect(page.locator('.printer-settings')).toHaveCount(0);
   await page.locator('ion-segment-button[value="printer"]').click();
   const settings = page.getByRole('region', { name: '打印机设置' });
-  await expect(settings).toContainText('请选择或填写打印机');
+  await expect(settings.getByRole('textbox', { name: '打印机地址', exact: true })).toBeVisible();
   await settings.getByRole('button', { name: '搜索打印机', exact: true }).click();
   const modal = page.locator('ion-modal:visible');
   await modal.getByRole('button', { name: /大厅照片打印机/ }).click();
@@ -28,7 +28,7 @@ test('设置页打印机可搜索、选择、测试后明确保存，修改后�
   await expect(settings.getByRole('button', { name: '保存打印机', exact: true })).toBeDisabled();
   expect(await page.evaluate(() => (window as unknown as { __printerTestRecord: { saved: number } }).__printerTestRecord.saved)).toBe(0);
   await settings.getByRole('button', { name: '测试连接', exact: true }).click();
-  await expect(settings).toContainText('测试通过，请点击保存打印机');
+  await expect(settings).toContainText('连接成功');
   await settings.locator('ion-input[label="打印机名称"] input').fill('大厅照片打印机 2');
   await expect(settings.getByRole('button', { name: '保存打印机', exact: true })).toBeDisabled();
   await settings.getByRole('button', { name: '测试连接', exact: true }).click();

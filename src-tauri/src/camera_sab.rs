@@ -8,7 +8,7 @@
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use serde_json::{json, Value};
 use tauri::WebviewWindow;
@@ -82,7 +82,9 @@ pub async fn attach(window: &WebviewWindow) -> Result<Value, String> {
 
 async fn writer(service: Arc<CameraService>, pointer: usize, width: usize, height: usize, slot_bytes: usize, generation: u64) {
     let mut sequence = 0u32;
-    let started = Instant::now();
+    // 无真实帧时只发布黑色空帧及 source=0，不生成演示色条。
+    let mut empty = vec![128u8; slot_bytes];
+    empty[..width * height].fill(16);
     loop {
         if GENERATION.load(Ordering::Relaxed) != generation {
             break;
@@ -90,7 +92,7 @@ async fn writer(service: Arc<CameraService>, pointer: usize, width: usize, heigh
         let frame = service.latest_frame();
         let (source, data) = match frame {
             Some(frame) if frame.len() == slot_bytes => (1u32, frame),
-            _ => (0u32, test_pattern(width, height, slot_bytes, started.elapsed())),
+            _ => (0u32, empty.clone()),
         };
         let active = (sequence & 1) as usize;
         // Keep the raw pointer inside a synchronous helper so the writer
@@ -120,28 +122,4 @@ unsafe fn write_frame(pointer: usize, width: usize, height: usize, slot_bytes: u
 
 fn write_u32(pointer: *mut u8, offset: usize, value: u32) {
     unsafe { std::ptr::write_unaligned(pointer.add(offset) as *mut u32, value) }
-}
-
-/// A moving color-bar pattern used until the GB28181 camera sends frames.
-fn test_pattern(width: usize, height: usize, slot_bytes: usize, elapsed: Duration) -> Vec<u8> {
-    let mut frame = vec![0u8; slot_bytes];
-    let luma_len = width * height;
-    let chroma_len = luma_len / 4;
-    let (luma, rest) = frame.split_at_mut(luma_len);
-    let (u, v) = rest.split_at_mut(chroma_len);
-    for row in 0..height {
-        for col in 0..width {
-            let bar = (col * 8 / width.max(1)) as u8;
-            luma[row * width + col] = bar.saturating_mul(28).saturating_add(16);
-        }
-    }
-    u.fill(128);
-    v.fill(128);
-    let line = (elapsed.as_millis() / 16) as usize % width.max(1);
-    for row in 0..height {
-        for col in line..(line + 4).min(width) {
-            luma[row * width + col] = 235;
-        }
-    }
-    frame
 }

@@ -22,6 +22,7 @@
     "build:ios": "tauri ios build",
     "relay": "node --env-file-if-exists=.env server/index.mjs",
     "test": "vitest run && node --test tests/*.test.mjs",
+    "test:e2e:dotnet": "node scripts/run-e2e.mjs",
     "artifacts:collect": "node scripts/collect-artifacts.mjs",
     "manual:assets": "node scripts/capture-customer-manual.mjs && python3 scripts/annotate-customer-manual.py",
     "manual:docx": "python3 scripts/build-customer-manual.py",
