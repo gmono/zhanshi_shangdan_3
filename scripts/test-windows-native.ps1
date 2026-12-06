@@ -38,7 +38,7 @@ try {
     $env:DOTNET_GENERATE_ASPNET_CERTIFICATE='false'
     $env:PLAYWRIGHT_BROWSERS_PATH=Join-Path $root 'tmp/dotnet-e2e/browsers'
     $env:E2E_INSTALLED_APP=$env:E2E_WINDOWS_APP
-    $env:FFMPEG_BIN=Join-Path $install 'tools/ffmpeg/bin/ffmpeg.exe'
+    $env:E2E_CAMERA_VIDEO=Join-Path $root 'tmp/camera-protocol-fixture/virtual-camera.h264'
     $env:E2E_REPORT_DIR=Join-Path $root 'tmp/e2e/windows-camera'
     dotnet build tests/Exhibition.E2E/Exhibition.E2E.csproj --artifacts-path tmp/dotnet-e2e/build
     if($LASTEXITCODE -ne 0){throw 'Windows 摄像头 xUnit 项目构建失败'}

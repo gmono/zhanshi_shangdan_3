@@ -40,6 +40,12 @@ jobs:
       - run: dotnet build tests/Exhibition.E2E/Exhibition.E2E.csproj --artifacts-path tmp/dotnet-e2e/build
       - run: pwsh tmp/dotnet-e2e/build/bin/Exhibition.E2E/debug/playwright.ps1 install --with-deps chromium
       - run: pnpm test:e2e:dotnet
+      - name: 保存同提交的虚拟摄像头 H.264 码流
+        uses: actions/upload-artifact@v4
+        with:
+          name: camera-video-fixture
+          path: tmp/dotnet-e2e/results/virtual-camera.h264
+          if-no-files-found: error
       - name: 保存协议、解码和界面测试证据
         if: always()
         uses: actions/upload-artifact@v4
@@ -64,6 +70,7 @@ jobs:
       - run: node scripts/check-xcode-format.mjs
       - run: pnpm build
   windows:
+    needs: camera-e2e
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -77,6 +84,10 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: 10.0.x
+      - uses: actions/download-artifact@v4
+        with:
+          name: camera-video-fixture
+          path: tmp/camera-protocol-fixture
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with:

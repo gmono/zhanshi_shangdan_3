@@ -35,10 +35,15 @@ public sealed class VirtualCamera : IAsyncDisposable
     {
         http.Start(); rtsp.Start();
         var video = Path.Combine(report, "virtual-camera.h264");
+        var preparedVideo = Environment.GetEnvironmentVariable("E2E_CAMERA_VIDEO");
+        if (preparedVideo != null) File.Copy(preparedVideo, video, overwrite: true);
+        else
+        {
         var args = new[] { "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc2=size=320x240:rate=10", "-t", "1", "-c:v", "libx264", "-threads", "1", "-preset", "ultrafast", "-tune", "zerolatency", "-x264-params", "aud=1:repeat-headers=1:keyint=10", "-f", "h264", "-y", video };
         var start = new ProcessStartInfo(Environment.GetEnvironmentVariable("FFMPEG_BIN") ?? "ffmpeg") { RedirectStandardError = true };
         foreach (var arg in args) start.ArgumentList.Add(arg);
         using (var process = Process.Start(start)!) { var error = await process.StandardError.ReadToEndAsync(); await process.WaitForExitAsync(); if (process.ExitCode != 0) throw new Exception(error); }
+        }
         var data = await File.ReadAllBytesAsync(video);
         var nalus = new List<byte[]>();
         var begins = new List<(int Start, int Data)>();

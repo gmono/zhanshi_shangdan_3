@@ -4,6 +4,7 @@ import CoreGraphics
 final class ConnectionUITests: XCTestCase {
     func testConnectAndLoadOriginalTiles() throws {
         continueAfterFailure = false
+        XCUIDevice.shared.orientation = .landscapeRight
         let app = XCUIApplication(bundleIdentifier: "com.tauronic.kit")
         addUIInterruptionMonitor(withDescription: "局域网权限") { alert in
             for label in ["Allow", "允许", "OK", "好"] where alert.buttons[label].exists {
@@ -13,8 +14,13 @@ final class ConnectionUITests: XCTestCase {
             return false
         }
         app.launch()
+        let landscape = expectation(for: NSPredicate { _, _ in
+            app.frame.width > app.frame.height
+        }, evaluatedWith: app)
+        XCTAssertEqual(XCTWaiter.wait(for: [landscape], timeout: 20), .completed, "应用未进入横屏")
         let exitButton = app.buttons["退出"]
         XCTAssertTrue(exitButton.waitForExistence(timeout: 40), "主页未显示退出按钮")
+        waitUntilInteractive(exitButton, "退出")
         exitButton.tap()
         let cancelExit = app.buttons["取消"]
         XCTAssertTrue(cancelExit.waitForExistence(timeout: 10), "未显示退出确认弹框")
@@ -82,9 +88,13 @@ final class ConnectionUITests: XCTestCase {
 
     private func waitUntilInteractive(_ element: XCUIElement, _ name: String) {
         let ready = expectation(for: NSPredicate { _, _ in
-            element.exists && element.isEnabled && element.isHittable
+            element.exists && element.isEnabled && element.isHittable && element.frame.width > 0 && element.frame.height > 0 && self.appFrameContains(element)
         }, evaluatedWith: element, handler: nil)
         XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 15), .completed, "Ionic 转场后按钮未恢复可点击：\(name)")
+    }
+
+    private func appFrameContains(_ element: XCUIElement) -> Bool {
+        XCUIApplication(bundleIdentifier: "com.tauronic.kit").frame.contains(element.frame)
     }
 
     private func capture(_ app: XCUIApplication, _ name: String) {
