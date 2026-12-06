@@ -67,10 +67,13 @@ pub fn scan(root: &Path) -> Result<Sources, String> {
 mod tests {
     use super::*;
     use std::{ffi::OsStr, time::{SystemTime, UNIX_EPOCH}};
+    use std::sync::atomic::{AtomicU64, Ordering};
 
     fn temp() -> PathBuf {
-        let root=std::env::temp_dir().join(format!("exhibition-original-{}-{}",std::process::id(),SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos()));
-        fs::create_dir_all(&root).unwrap(); root
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        // Windows 时钟可能让并行用例取得相同时间戳；目录必须独占，不能互相清理原图。
+        let root=std::env::temp_dir().join(format!("exhibition-original-{}-{}-{}",std::process::id(),SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos(),NEXT.fetch_add(1,Ordering::Relaxed)));
+        fs::create_dir(&root).unwrap(); root
     }
 
     #[test]
