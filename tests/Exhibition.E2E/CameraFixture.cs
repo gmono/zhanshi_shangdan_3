@@ -3,6 +3,7 @@ using System.Net.Http.Json;
 using System.Net.Sockets;
 using System.Text.Json.Nodes;
 using Microsoft.Playwright;
+using Microsoft.Win32;
 using Xunit;
 
 namespace Exhibition.E2E;
@@ -22,6 +23,7 @@ public sealed class CameraFixture : IAsyncLifetime
     private ProcessStartInfo serviceStart = null!;
     private int generation;
     private int nativeDebugPort;
+    private readonly List<(string Path, string Name, object? Value, RegistryValueKind Kind)> nativePolicies = [];
     private readonly List<Task> output = [];
 
     public async Task InitializeAsync()
@@ -41,7 +43,9 @@ public sealed class CameraFixture : IAsyncLifetime
         {
             if (!OperatingSystem.IsWindows()) throw new Exception("安装包摄像头验收必须在 Windows 执行");
             nativeDebugPort = FreeTcpPort();
-            start.Environment["WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS"] = $"--remote-debugging-port={nativeDebugPort} --remote-allow-origins=*";
+            // 管理员进程会忽略 WEBVIEW2_* 环境变量；只对本测试应用设置 HKLM 策略，并在清理时恢复。
+            SetNativePolicy("AdditionalBrowserArguments", $"--remote-debugging-port={nativeDebugPort} --remote-allow-origins=*");
+            SetNativePolicy("UserDataFolder", Path.GetFullPath(Path.Combine(Path.GetDirectoryName(InstalledApp)!, "..", "webview2-" + Guid.NewGuid().ToString("N"))));
             foreach (var key in start.Environment.Keys.Where(key => key.Equals("PATH", StringComparison.OrdinalIgnoreCase)).ToArray()) start.Environment.Remove(key);
             var system = Environment.GetEnvironmentVariable("SystemRoot") ?? throw new Exception("缺少 SystemRoot");
             start.Environment["PATH"] = Path.Combine(system, "System32") + ";" + system;
@@ -53,7 +57,11 @@ public sealed class CameraFixture : IAsyncLifetime
         if (InstalledApp != null)
         {
             using var client = new HttpClient { Timeout = TimeSpan.FromSeconds(2) };
-            await Eventually(async () => { try { using var response = await client.GetAsync($"http://127.0.0.1:{nativeDebugPort}/json/version"); return response.IsSuccessStatusCode; } catch (HttpRequestException) { return false; } catch (TaskCanceledException) { return false; } }, "连接已安装 Tauri 窗口的 WebView2 调试端口", 30);
+            try
+            {
+                await Eventually(async () => { try { using var response = await client.GetAsync($"http://127.0.0.1:{nativeDebugPort}/json/version"); return response.IsSuccessStatusCode; } catch (HttpRequestException) { return false; } catch (TaskCanceledException) { return false; } }, "连接已安装 Tauri 窗口的 WebView2 调试端口", 30);
+            }
+            finally { await SaveNativeDiagnostics(); }
             NativeBrowser = await Playwright.Chromium.ConnectOverCDPAsync($"http://127.0.0.1:{nativeDebugPort}");
             await Eventually(async () =>
             {
@@ -65,6 +73,39 @@ public sealed class CameraFixture : IAsyncLifetime
                 return false;
             }, "定位已安装程序的原生展示窗口", 30);
         }
+    }
+    private void SetNativePolicy(string policy, string value)
+    {
+        if (!OperatingSystem.IsWindows()) throw new Exception("WebView2 测试策略仅用于 Windows");
+        var path = @"SOFTWARE\Policies\Microsoft\Edge\WebView2\" + policy;
+        var name = Path.GetFileName(InstalledApp!);
+        using var key = Registry.LocalMachine.CreateSubKey(path, writable: true);
+        var previous = key.GetValue(name);
+        nativePolicies.Add((path, name, previous, previous == null ? RegistryValueKind.String : key.GetValueKind(name)));
+        key.SetValue(name, value, RegistryValueKind.String);
+    }
+    private void RestoreNativePolicies()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        foreach (var policy in nativePolicies.AsEnumerable().Reverse())
+        {
+            using var key = Registry.LocalMachine.CreateSubKey(policy.Path, writable: true);
+            if (policy.Value == null) key.DeleteValue(policy.Name, throwOnMissingValue: false);
+            else key.SetValue(policy.Name, policy.Value, policy.Kind);
+        }
+        nativePolicies.Clear();
+    }
+    private async Task SaveNativeDiagnostics()
+    {
+        var start = new ProcessStartInfo("powershell.exe") { RedirectStandardOutput = true, RedirectStandardError = true };
+        start.ArgumentList.Add("-NoProfile"); start.ArgumentList.Add("-Command");
+        start.ArgumentList.Add("@{ processes = @(Get-CimInstance Win32_Process | Where-Object { $_.Name -in @('tauronic.exe','msedgewebview2.exe') } | Select-Object ProcessId,ParentProcessId,ExecutablePath,CommandLine); listeners = @(Get-NetTCPConnection -State Listen | Select-Object LocalAddress,LocalPort,OwningProcess) } | ConvertTo-Json -Depth 5");
+        using var process = Process.Start(start)!;
+        var stdout = process.StandardOutput.ReadToEndAsync();
+        var stderr = process.StandardError.ReadToEndAsync();
+        await process.WaitForExitAsync();
+        await File.WriteAllTextAsync(Path.Combine(Report, "native-webview-processes.json"), await stdout);
+        await File.WriteAllTextAsync(Path.Combine(Report, "native-webview-start.json"), System.Text.Json.JsonSerializer.Serialize(new { appPid = service?.Id, nativeDebugPort, policyScope = "HKLM / tauronic.exe", diagnosticExitCode = process.ExitCode, diagnosticError = await stderr }));
     }
     private static int FreeTcpPort()
     {
@@ -109,12 +150,16 @@ public sealed class CameraFixture : IAsyncLifetime
     }
     public async Task DisposeAsync()
     {
-        if (Browser != null) await Browser.CloseAsync();
-        Playwright?.Dispose();
-        if (service != null && !service.HasExited) { service.Kill(entireProcessTree: true); await service.WaitForExitAsync(); }
-        await Task.WhenAll(output);
-        await File.WriteAllTextAsync(Path.Combine(Report, "protocol-evidence.json"), System.Text.Json.JsonSerializer.Serialize(new { probes = Device.Probes.ToArray(), probeInterfaces = Device.ProbeInterfaces.Distinct().ToArray(), operations = Device.Operations.ToArray() }, new System.Text.Json.JsonSerializerOptions { WriteIndented = true }));
-        await Device.DisposeAsync(); Api.Dispose(); service?.Dispose();
+        try
+        {
+            if (Browser != null) await Browser.CloseAsync();
+            Playwright?.Dispose();
+            if (service != null && !service.HasExited) { service.Kill(entireProcessTree: true); await service.WaitForExitAsync(); }
+            await Task.WhenAll(output);
+            await File.WriteAllTextAsync(Path.Combine(Report, "protocol-evidence.json"), System.Text.Json.JsonSerializer.Serialize(new { probes = Device.Probes.ToArray(), probeInterfaces = Device.ProbeInterfaces.Distinct().ToArray(), operations = Device.Operations.ToArray() }, new System.Text.Json.JsonSerializerOptions { WriteIndented = true }));
+            await Device.DisposeAsync(); Api.Dispose(); service?.Dispose();
+        }
+        finally { RestoreNativePolicies(); }
     }
 }
 
