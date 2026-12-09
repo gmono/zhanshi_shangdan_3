@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Net.Http.Json;
+using System.Net.Sockets;
 using System.Text.Json.Nodes;
 using Microsoft.Playwright;
 using Xunit;
@@ -14,10 +15,13 @@ public sealed class CameraFixture : IAsyncLifetime
     public string Origin { get; } = Environment.GetEnvironmentVariable("E2E_DOTNET_ORIGIN") ?? "http://127.0.0.1:1440";
     public IPlaywright Playwright { get; private set; } = null!;
     public IBrowser Browser { get; private set; } = null!;
+    public IBrowser? NativeBrowser { get; private set; }
+    public IPage? NativeDisplay { get; private set; }
     public string? InstalledApp { get; } = Environment.GetEnvironmentVariable("E2E_INSTALLED_APP");
     private Process? service;
     private ProcessStartInfo serviceStart = null!;
     private int generation;
+    private int nativeDebugPort;
     private readonly List<Task> output = [];
 
     public async Task InitializeAsync()
@@ -36,6 +40,8 @@ public sealed class CameraFixture : IAsyncLifetime
         else
         {
             if (!OperatingSystem.IsWindows()) throw new Exception("安装包摄像头验收必须在 Windows 执行");
+            nativeDebugPort = FreeTcpPort();
+            start.Environment["WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS"] = $"--remote-debugging-port={nativeDebugPort} --remote-allow-origins=*";
             foreach (var key in start.Environment.Keys.Where(key => key.Equals("PATH", StringComparison.OrdinalIgnoreCase)).ToArray()) start.Environment.Remove(key);
             var system = Environment.GetEnvironmentVariable("SystemRoot") ?? throw new Exception("缺少 SystemRoot");
             start.Environment["PATH"] = Path.Combine(system, "System32") + ";" + system;
@@ -44,6 +50,29 @@ public sealed class CameraFixture : IAsyncLifetime
         await StartService();
         Playwright = await Microsoft.Playwright.Playwright.CreateAsync();
         Browser = await Playwright.Chromium.LaunchAsync(new BrowserTypeLaunchOptions { ExecutablePath = Environment.GetEnvironmentVariable("E2E_CHROMIUM_EXECUTABLE"), Headless = true });
+        if (InstalledApp != null)
+        {
+            using var client = new HttpClient { Timeout = TimeSpan.FromSeconds(2) };
+            await Eventually(async () => { try { using var response = await client.GetAsync($"http://127.0.0.1:{nativeDebugPort}/json/version"); return response.IsSuccessStatusCode; } catch (HttpRequestException) { return false; } catch (TaskCanceledException) { return false; } }, "连接已安装 Tauri 窗口的 WebView2 调试端口", 30);
+            NativeBrowser = await Playwright.Chromium.ConnectOverCDPAsync($"http://127.0.0.1:{nativeDebugPort}");
+            await Eventually(async () =>
+            {
+                foreach (var page in NativeBrowser.Contexts.SelectMany(context => context.Pages))
+                {
+                    try { if (await page.EvaluateAsync<bool>("() => !!document.querySelector('.display-page')")) { NativeDisplay = page; return true; } }
+                    catch (Microsoft.Playwright.PlaywrightException) { }
+                }
+                return false;
+            }, "定位已安装程序的原生展示窗口", 30);
+        }
+    }
+    private static int FreeTcpPort()
+    {
+        var listener = new TcpListener(System.Net.IPAddress.Loopback, 0);
+        listener.Start();
+        var port = ((System.Net.IPEndPoint)listener.LocalEndpoint).Port;
+        listener.Stop();
+        return port;
     }
     private async Task StartService()
     {

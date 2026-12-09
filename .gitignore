@@ -33,6 +33,7 @@ DerivedData/
 *.appx
 *.pdb
 tests/native
+/tests/Exhibition.E2E/obj/
 # Python 本地环境、缓存与工具输出。
 .venv/
 __pycache__/

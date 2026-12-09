@@ -82,6 +82,34 @@ public sealed class CameraWorkflowTests(CameraFixture fixture)
             {
                 await page.GotoAsync(fixture.Origin + "/?role=controller");
                 await page.GetByRole(AriaRole.Button, new() { Name = "拍照", Exact = true }).ClickAsync();
+                var display = fixture.NativeDisplay ?? throw new Exception("未连接到已安装的 Windows 展示窗口");
+                await CameraFixture.Eventually(async () => await display.Locator(".camera-page").GetAttributeAsync("data-camera-mode") == "display", "Windows 窗口跟随控制端进入摄像头页面");
+                await CameraFixture.Eventually(async () => await display.Locator(".camera-waiting").CountAsync() == 0, "Windows 原生 WebView2 摄像头画面收到真实帧");
+                await display.EvaluateAsync("""
+                () => {
+                  const canvas = document.querySelector('.camera-canvas');
+                  const gl = canvas?.getContext('webgl');
+                  if (!canvas || !gl) throw new Error('原生预览未创建 WebGL 画布');
+                  const original = gl.drawArrays.bind(gl);
+                  const probe = { draws: 0, nonBlackPixels: 0, colors: [] };
+                  gl.drawArrays = (...args) => {
+                    original(...args);
+                    const pixels = new Uint8Array(canvas.width * canvas.height * 4);
+                    gl.readPixels(0, 0, canvas.width, canvas.height, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+                    const colors = new Set(); let nonBlackPixels = 0;
+                    for (let i = 0; i < pixels.length; i += 4 * 61) {
+                      if (pixels[i] + pixels[i + 1] + pixels[i + 2] > 45) nonBlackPixels++;
+                      colors.add(`${pixels[i]},${pixels[i + 1]},${pixels[i + 2]}`);
+                    }
+                    probe.draws++; probe.nonBlackPixels = nonBlackPixels; probe.colors = [...colors];
+                  };
+                  window.__nativeCameraProbe = probe;
+                }
+                """);
+                await CameraFixture.Eventually(async () => await display.EvaluateAsync<bool>("() => { const p = window.__nativeCameraProbe; return !!p && p.draws > 5 && p.nonBlackPixels > 80 && p.colors.length > 4; }"), "WebView2 原生画布持续显示非黑真实视频像素");
+                var nativeEvidence = await display.EvaluateAsync<string>("() => JSON.stringify(window.__nativeCameraProbe)");
+                await File.WriteAllTextAsync(Path.Combine(fixture.Report, "native-webview-camera-preview.json"), nativeEvidence);
+                await display.ScreenshotAsync(new() { Path = Path.Combine(fixture.Report, "native-camera-preview.png") });
             }
             await Expect(page.Locator(".camera-remote-link")).ToHaveTextAsync("已连接");
             var pad = page.Locator(".camera-remote-pad");
@@ -111,10 +139,12 @@ public sealed class CameraWorkflowTests(CameraFixture fixture)
             fixture.Device.DisconnectStreams();
             await CameraFixture.Eventually(async () => !(bool)(await fixture.Get("/camera/status"))["streaming"]!, "断线状态与帧过期");
             await Expect(page.Locator(".camera-remote-link")).Not.ToHaveTextAsync("已连接");
+            if (fixture.NativeDisplay is { } offlineDisplay) await Expect(offlineDisplay.Locator(".camera-waiting")).ToBeVisibleAsync();
             using (var capture = await fixture.Api.PostAsJsonAsync("/camera/capture", new { })) Assert.Equal(HttpStatusCode.ServiceUnavailable, capture.StatusCode);
             fixture.Device.Online = true;
             await CameraFixture.Eventually(async () => (bool)(await fixture.Get("/camera/status"))["streaming"]!, "设备恢复后重新解码", 30);
             await Expect(page.Locator(".camera-remote-link")).ToHaveTextAsync("已连接");
+            if (fixture.NativeDisplay is { } recoveredDisplay) await Expect(recoveredDisplay.Locator(".camera-waiting")).ToHaveCountAsync(0);
             await page.GetByRole(AriaRole.Button, new() { Name = "拍照", Exact = true }).ClickAsync();
             await Expect(page.GetByRole(AriaRole.Main, new() { Name = "照片编辑", Exact = true })).ToBeVisibleAsync();
             await Expect(page.Locator(".photo-editor-stage img")).ToBeVisibleAsync();
@@ -128,8 +158,18 @@ public sealed class CameraWorkflowTests(CameraFixture fixture)
             await page.GetByRole(AriaRole.Button, new() { Name = "返回拍照", Exact = true }).ClickAsync();
             await page.Locator("ion-alert:visible button").Filter(new() { HasText = "放弃照片" }).ClickAsync();
             await Expect(page.Locator(".camera-remote")).ToBeVisibleAsync();
+            if (fixture.NativeDisplay is { } returnedDisplay)
+            {
+                await Expect(returnedDisplay.Locator(".camera-canvas")).ToBeVisibleAsync();
+                await Expect(returnedDisplay.Locator(".camera-waiting")).ToHaveCountAsync(0);
+            }
         }
-        catch { await page.ScreenshotAsync(new() { Path = Path.Combine(fixture.Report, "camera-workflow-failed.png") }); throw; }
+        catch
+        {
+            await page.ScreenshotAsync(new() { Path = Path.Combine(fixture.Report, "camera-workflow-failed.png") });
+            if (fixture.NativeDisplay is { IsClosed: false } display) await display.ScreenshotAsync(new() { Path = Path.Combine(fixture.Report, "native-camera-failed.png") });
+            throw;
+        }
         finally { await context.Tracing.StopAsync(new() { Path = Path.Combine(fixture.Report, "camera-workflow-trace.zip") }); await context.CloseAsync(); }
         // 切换到另一发现端点后重新测试并明确保存，旧配置不能继续作为当前设备。
         var beforeSwitch = await fixture.Get("/camera/config");

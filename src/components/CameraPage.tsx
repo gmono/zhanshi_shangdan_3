@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, 
 import { IonButton, IonIcon } from '@ionic/react';
 import { arrowBackOutline, cameraOutline } from 'ionicons/icons';
 import { invoke, isTauri } from '@tauri-apps/api/core';
-import { createCameraRenderer, type CameraRenderer } from './cameraRenderer';
+import { createCameraRenderer, type CameraBufferMeta, type CameraRenderer } from './cameraRenderer';
 import { useCameraStatus } from './useCameraStatus';
 
 interface Props {
@@ -14,10 +14,20 @@ interface Props {
   onCapture?: () => Promise<void>;
 }
 
-interface SharedBufferEvent { getBuffer: () => ArrayBuffer; additionalData: string }
+// WebView2 parses the JSON passed to PostSharedBufferToScript before dispatch.
+interface SharedBufferEvent { getBuffer: () => ArrayBuffer; additionalData: unknown }
 interface WebViewBridge {
   addEventListener(name: string, handler: (event: SharedBufferEvent) => void): void;
   removeEventListener(name: string, handler: (event: SharedBufferEvent) => void): void;
+}
+function readBufferMeta(value: unknown, byteLength: number): CameraBufferMeta {
+  if (!value || typeof value !== 'object') throw new Error('视频参数无效');
+  const { width, height, headerBytes, slotBytes } = value as Partial<CameraBufferMeta>;
+  if (typeof width !== 'number' || typeof height !== 'number' || !Number.isSafeInteger(width) || !Number.isSafeInteger(height) || width <= 0 || height <= 0 || width % 2 || height % 2) throw new Error('画面尺寸无效');
+  const frameBytes = width * height * 3 / 2;
+  if (!Number.isSafeInteger(frameBytes) || headerBytes !== 64 || slotBytes !== frameBytes) throw new Error('视频参数无效');
+  if (byteLength < headerBytes + 2 * slotBytes) throw new Error('视频缓冲区长度不足');
+  return { width, height, headerBytes, slotBytes };
 }
 type Action = 'near' | 'far' | 'in' | 'out';
 type Axis = 'focus' | 'zoom';
@@ -68,21 +78,28 @@ export function CameraPage({ controller, host, onBack, disabled = false, capturi
     if (controller || !isTauri() || bufferRevision < 0) return;
     const webview = (window as unknown as { chrome?: { webview?: WebViewBridge } }).chrome?.webview;
     if (!webview) return;
+    let disposed = false;
     const onBuffer = (event: SharedBufferEvent) => {
       try {
-        const meta = JSON.parse(event.additionalData);
+        const buffer = event.getBuffer();
+        const meta = readBufferMeta(event.additionalData, buffer.byteLength);
         if (!canvas.current) return;
         renderer.current?.dispose();
-        renderer.current = createCameraRenderer(canvas.current, event.getBuffer(), meta, source => {
+        renderer.current = null;
+        setLive(false);
+        renderer.current = createCameraRenderer(canvas.current, buffer, meta, source => {
           setLive(source === 1);
         });
+        setError('');
       } catch (reason) {
-        setError(`共享画面初始化失败：${reason instanceof Error ? reason.message : String(reason)}`);
+        setLive(false);
+        setError(`摄像头预览初始化失败：${reason instanceof Error ? reason.message : String(reason)}`);
       }
     };
     webview.addEventListener('sharedbufferreceived', onBuffer);
-    void invoke('camera_attach').catch(reason => setError(`共享画面初始化失败：${reason instanceof Error ? reason.message : String(reason)}`));
+    void invoke('camera_attach').catch(reason => { if (!disposed) setError(`摄像头预览初始化失败：${reason instanceof Error ? reason.message : String(reason)}`); });
     return () => {
+      disposed = true;
       webview.removeEventListener('sharedbufferreceived', onBuffer);
       renderer.current?.dispose();
       renderer.current = null;
