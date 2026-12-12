@@ -25,7 +25,7 @@ vi.mock('@ionic/react', () => {
 });
 beforeEach(() => { vi.mocked(invoke).mockReset(); });
 afterEach(cleanup);
-const props = { value: { ip: '' }, onSave: vi.fn(), status: '等待连接 Windows', displays: 0, error: '', homePath: '/' };
+const props = { value: { ip: '' }, onSave: vi.fn(), status: '等待连接 Windows', displays: 0, error: '', homePath: '/', rpc: vi.fn() };
 
 it('大屏搜索失败显示真实错误，不能误报为没有发现设备', async () => {
   vi.mocked(invoke).mockRejectedValue('局域网访问被拒绝');

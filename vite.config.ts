@@ -4,6 +4,7 @@ import react from '@vitejs/plugin-react';
 const host = process.env.TAURI_DEV_HOST;
 export default defineConfig(({command}) => ({
   publicDir: command === 'build' ? false : 'public',
+  ...(process.env.EXHIBITION_WORK_DIR ? { cacheDir: `${process.env.EXHIBITION_WORK_DIR}/vite-cache`, build: { outDir: `${process.env.EXHIBITION_WORK_DIR}/dist`, emptyOutDir: true } } : {}),
   plugins: [react()],
   clearScreen: false,
   server: {

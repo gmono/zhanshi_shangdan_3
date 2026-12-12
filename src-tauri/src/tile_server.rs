@@ -1,24 +1,46 @@
-use axum::{extract::{State, WebSocketUpgrade, ws::{Message, WebSocket}}, http::StatusCode, response::IntoResponse, routing::get, Json, Router};
+//! 地图处理、瓦片读取与通知都复用同步 WebSocket，不再监听资源 HTTP 端口。
 use serde_json::{json,Value};
-use std::{path::PathBuf,sync::{Arc,RwLock}};
-use tokio::sync::broadcast;
-use tower_http::{cors::CorsLayer,services::ServeDir};
+use std::{path::PathBuf,sync::{Arc,RwLock,OnceLock}};
+use tokio::sync::watch;
+use base64::{engine::general_purpose::STANDARD, Engine};
 
-pub const PORT:u16=1421;
+static UPDATES: OnceLock<watch::Sender<Value>> = OnceLock::new();
+static CACHE: OnceLock<RwLock<Option<PathBuf>>> = OnceLock::new();
+fn updates() -> &'static watch::Sender<Value> {
+    UPDATES.get_or_init(|| watch::channel(json!({"catalog":null,"progress":{"phase":"starting","completed":0,"total":0,"elapsedMs":0,"message":"正在启动地图处理服务"}})).0)
+}
+pub fn subscribe() -> watch::Receiver<Value> { updates().subscribe() }
 #[derive(Clone)]
-pub struct Assets { snapshot:Arc<RwLock<Value>>, events:broadcast::Sender<Value> }
+pub struct Assets { snapshot:Arc<RwLock<Value>> }
 impl Assets {
     fn publish(&self, progress:Value, catalog:Option<Value>) {
         let mut snapshot=self.snapshot.write().unwrap();
         *snapshot=json!({"progress":progress,"catalog":catalog});
-        let _=self.events.send(snapshot.clone());
+        updates().send_replace(snapshot.clone());
     }
 }
-
-pub async fn run(root:PathBuf,cache:PathBuf,vips:PathBuf,bind:&str) -> Result<(),String> {
-    let listener=tokio::net::TcpListener::bind(bind).await.map_err(|e|format!("地图服务启动失败：{e}"))?;
-    let (sender,_)=broadcast::channel(256);
-    let state=Assets{snapshot:Arc::new(RwLock::new(json!({"catalog":null,"progress":{"phase":"starting","completed":0,"total":11,"elapsedMs":0,"sourcePath":root,"processorPath":vips,"message":"正在启动地图处理服务"}}))),events:sender};
+pub async fn rpc(method: &str, params: Value) -> Result<Value,String> {
+    if method == "resources.snapshot" { return Ok(updates().borrow().clone()); }
+    if method != "resources.tile" { return Err("未知的地图资源请求".into()); }
+    let path = params["path"].as_str().ok_or("瓦片路径无效")?;
+    let path = path.split('?').next().unwrap_or("").strip_prefix("/zoomify/").ok_or("瓦片路径无效")?;
+    let parts: Vec<_> = path.split('/').collect();
+    if parts.len() != 3 || parts[0].is_empty() || !parts[0].bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+        || !parts[1].strip_prefix("TileGroup").is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+        || !parts[2].strip_suffix(".jpg").is_some_and(|n| {let values:Vec<_>=n.split('-').collect(); values.len()==3 && values.iter().all(|v| !v.is_empty() && v.bytes().all(|b| b.is_ascii_digit()))}) { return Err("瓦片路径无效".into()); }
+    let cache = CACHE.get_or_init(RwLock::default).read().unwrap().clone().ok_or("地图资源尚未准备")?;
+    let root = tokio::fs::canonicalize(cache).await.map_err(|_| "地图缓存目录不可用")?;
+    let target = tokio::fs::canonicalize(root.join(path)).await.map_err(|_| "瓦片不存在")?;
+    if !target.starts_with(&root) { return Err("瓦片路径无效".into()); }
+    let meta = tokio::fs::metadata(&target).await.map_err(|_| "瓦片读取失败")?;
+    if meta.len() > 2*1024*1024 { return Err("瓦片过大".into()); }
+    let bytes = tokio::fs::read(target).await.map_err(|_| "瓦片读取失败")?;
+    Ok(json!({"contentType":"image/jpeg","data":STANDARD.encode(bytes)}))
+}
+pub async fn run(root:PathBuf,cache:PathBuf,vips:PathBuf) -> Result<(),String> {
+    *CACHE.get_or_init(RwLock::default).write().unwrap()=Some(cache.clone());
+    let state=Assets{snapshot:Arc::new(RwLock::new(json!({"catalog":null,"progress":{"phase":"starting","completed":0,"total":0,"elapsedMs":0,"sourcePath":root,"processorPath":vips,"message":"正在启动地图处理服务"}})))};
+    updates().send_replace(state.snapshot.read().unwrap().clone());
     let worker=state.clone();let worker_cache=cache.clone();
     tokio::spawn(async move {
       loop {
@@ -47,34 +69,6 @@ pub async fn run(root:PathBuf,cache:PathBuf,vips:PathBuf,bind:&str) -> Result<()
         tokio::time::sleep(std::time::Duration::from_secs(5)).await;
       }
     });
-    let app=Router::new().route("/events",get(events)).route("/catalog",get(catalog)).route("/progress",get(progress)).route("/health",get(||async {Json(json!({"service":"exhibition","version":1}))}))
-        .nest_service("/zoomify",ServeDir::new(cache)).with_state(state).layer(CorsLayer::permissive());
-    axum::serve(listener,app).await.map_err(|e|e.to_string())
+    std::future::pending::<()>().await;
+    Ok(())
 }
-async fn events(State(state):State<Assets>,ws:WebSocketUpgrade)->impl IntoResponse {
-    ws.on_upgrade(move|socket|notifications(socket,state))
-}
-async fn notifications(mut socket:WebSocket,state:Assets) {
-    // 订阅与快照读取共用读锁，保证新连接不丢更新、不先收到新状态再收到旧快照。
-    let (mut updates,snapshot)={let snapshot=state.snapshot.read().unwrap();(state.events.subscribe(),snapshot.clone())};
-    if socket.send(Message::Text(snapshot.to_string().into())).await.is_err(){return;}
-    loop {
-        tokio::select! {
-            update=updates.recv()=>match update {
-                Ok(value)=>if socket.send(Message::Text(value.to_string().into())).await.is_err(){break;},
-                // 慢客户端不能拖住处理线程；重连后立即得到最新快照。
-                Err(_)=>{let _=socket.send(Message::Close(None)).await;break;}
-            },
-            incoming=socket.recv()=>match incoming {
-                None|Some(Err(_))|Some(Ok(Message::Close(_)))=>break,
-                _=>{}
-            }
-        }
-    }
-}
-async fn catalog(State(state):State<Assets>) -> impl IntoResponse {
-    let snapshot=state.snapshot.read().unwrap();
-    if snapshot["catalog"].is_object(){(StatusCode::OK,Json(snapshot["catalog"].clone()))}
-    else {(StatusCode::SERVICE_UNAVAILABLE,Json(json!({"message":snapshot["progress"]["message"],"progress":snapshot["progress"]})))}
-}
-async fn progress(State(state):State<Assets>)->Json<Value>{Json(state.snapshot.read().unwrap()["progress"].clone())}

@@ -1,4 +1,5 @@
 use std::path::PathBuf;
+use std::sync::Arc;
 
 #[tokio::main]
 async fn main() -> Result<(), String> {
@@ -8,7 +9,10 @@ async fn main() -> Result<(), String> {
         eprintln!("没有启用 camera.json");
         return Ok(());
     }
-    println!("相机平台运行中，Ctrl+C 退出");
+    let relay = Arc::new(tauronic_lib::relay::RelayHandle::default());
+    tauronic_lib::relay::start(relay.clone(), 8787).await?;
+    println!("相机平台与 WebSocket RPC 运行中，Ctrl+C 退出");
     tokio::signal::ctrl_c().await.map_err(|error| error.to_string())?;
+    tauronic_lib::relay::stop(relay).await;
     Ok(())
 }

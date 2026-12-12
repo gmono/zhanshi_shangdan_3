@@ -1,22 +1,25 @@
+import {connectRpc} from './ws-rpc.mjs';
 import assert from 'node:assert/strict';
 import {spawn} from 'node:child_process';
 import {mkdir,mkdtemp,readFile,copyFile,writeFile} from 'node:fs/promises';
 import {resolve,join} from 'node:path';
 import {createHash} from 'node:crypto';
 import {createOriginals} from './create-e2e-originals.mjs';
-const reports=resolve('tmp/native-original-contract');await mkdir(reports,{recursive:true});
+const reports=resolve(process.env.EXHIBITION_WORK_DIR||'tmp','native-original-contract');await mkdir(reports,{recursive:true});
 const root=await mkdtemp(join(reports,'run-'));
 const binary=process.env.E2E_NATIVE_BINARY;if(!binary)throw Error('缺少 E2E_NATIVE_BINARY');
-const endpoint='http://127.0.0.1:1436/catalog';const report={checks:{}};let child;
+const endpoint='ws://127.0.0.1:8796';const report={checks:{}};let child, connection;
 function start(){child=spawn(resolve(binary),[root,process.env.VIPS_BIN||'vips','127.0.0.1:1436','8796'],{stdio:'inherit'});}
-async function stop(){if(!child||child.exitCode!==null)return;const p=child;await new Promise(ok=>{p.once('exit',ok);p.kill();});}
+async function stop(){connection?.close();connection=null;if(!child||child.exitCode!==null)return;const p=child;await new Promise(ok=>{p.once('exit',ok);p.kill();});}
 async function poll(predicate,stage){
   const started=Date.now(),deadline=started+120000;let latest;
   while(Date.now()<deadline){
     if(child.exitCode!==null)throw Error(`${stage}：原生资源服务已退出，退出码 ${child.exitCode}`);
     try{
-      const r=await fetch(endpoint,{signal:AbortSignal.timeout(2000)});const body=await r.json();
-      latest={status:r.status,body};
+      connection ||= await connectRpc(endpoint);
+      const snapshot=await connection.call('resources.snapshot');
+      const body=snapshot.catalog, r={ok:snapshot.progress?.phase==='ready',status:snapshot.progress?.phase==='ready'?200:503};
+      latest={status:r.status,body:snapshot};
       if(predicate(r,body)){(report.waits??={})[stage]={elapsedMs:Date.now()-started,lastStatus:r.status};return body;}
     }catch(error){latest={error:String(error)};}
     await new Promise(ok=>setTimeout(ok,250));

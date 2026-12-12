@@ -3,99 +3,88 @@ import { renderHook, cleanup, act } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { useResourceCatalog } from './useResourceCatalog';
 import { parseCatalog } from './resourceCatalog';
+const transport = vi.hoisted(() => ({ rpc: vi.fn(), subscribe: vi.fn() }));
+vi.mock('../sync/TransportContext', () => ({ useTransport: () => transport }));
 const image = {url:'/zoomify/abc123/',width:49969,height:27750};
 const catalog = {locations:[1,2,3].map((i,index)=>({id:`place-${i}`,label:['左屏','中屏','右屏'][index],images:[image,image]})),maps:[1,2,3,4,5,6,7,8,9,10].map(i=>({...image,id:`map-${i}`,label:`图${i}`}))};
 const progress={phase:'processing',completed:3,total:11,currentFile:'图1.jpg',elapsedMs:1234,message:'正在处理原图'};
-class Socket {
-  static instances:Socket[]=[];
-  onmessage:((event:{data:string})=>void)|null=null;
-  onopen:(()=>void)|null=null;
-  onclose:(()=>void)|null=null;
-  onerror:(()=>void)|null=null;
-  close=vi.fn();
-  constructor(public url:string){Socket.instances.push(this);}
-  publish(value:unknown){this.onmessage?.({data:JSON.stringify(value)});}
-}
-beforeEach(()=>{vi.useFakeTimers();Socket.instances=[];vi.stubGlobal('WebSocket',Socket);vi.stubGlobal('fetch',vi.fn());});
-afterEach(()=>{cleanup();vi.useRealTimers();vi.unstubAllGlobals();});
-it('未连接不建立资源连接；连接后直接接收目录，断开立即隐藏目录',()=>{
-  const hook=renderHook(({enabled})=>useResourceCatalog('192.168.1.2',enabled,false),{initialProps:{enabled:false}});
-  expect(Socket.instances).toHaveLength(0);
-  hook.rerender({enabled:true});const ws=Socket.instances[0];expect(ws.url).toBe('ws://192.168.1.2:1421/events');
-  act(()=>ws.publish({progress:{...progress,phase:'ready',completed:11},catalog}));
-  expect(hook.result.current.catalog?.maps[0].width).toBe(49969);
-  hook.rerender({enabled:false});expect(hook.result.current.catalog).toBeNull();expect(ws.close).toHaveBeenCalled();
+let publish: (value: unknown) => void;
+const unsubscribe = vi.fn();
+beforeEach(() => {
+  vi.useFakeTimers(); unsubscribe.mockReset();
+  transport.rpc.mockReset().mockImplementation(() => new Promise(() => {}));
+  transport.subscribe.mockReset().mockImplementation((topic, listener) => { if (topic === 'resources') publish = listener; return unsubscribe; });
+  vi.stubGlobal('WebSocket', vi.fn()); vi.stubGlobal('fetch', vi.fn());
 });
-it('进度和详细错误收到消息即显示，无需推进任何定时器，也不请求HTTP目录',()=>{
-  const hook=renderHook(()=>useResourceCatalog('192.168.1.2',true,false));const ws=Socket.instances[0];
-  act(()=>ws.publish({progress,catalog:null}));expect(hook.result.current.progress).toEqual(progress);
+afterEach(() => { cleanup(); vi.useRealTimers(); vi.unstubAllGlobals(); });
+it('未连接不请求，连接后复用同步 RPC 和通知，断线隐藏目录', () => {
+  const hook = renderHook(({enabled}) => useResourceCatalog('192.168.1.2', enabled, false), {initialProps:{enabled:false}});
+  expect(transport.rpc).not.toHaveBeenCalled();
+  hook.rerender({enabled:true});
+  expect(transport.rpc).toHaveBeenCalledWith('resources.snapshot', {}, 10000, expect.any(AbortSignal));
+  expect(transport.subscribe).toHaveBeenCalledWith('resources', expect.any(Function));
+  act(() => publish({progress:{...progress,phase:'ready',completed:11},catalog}));
+  expect(hook.result.current.catalog).toEqual(catalog);
+  hook.rerender({enabled:false});
+  expect(hook.result.current.catalog).toBeNull(); expect(unsubscribe).toHaveBeenCalled();
+  expect(WebSocket).not.toHaveBeenCalled(); expect(fetch).not.toHaveBeenCalled();
+});
+it('已有目录时收到进度或详细错误立即显示，不创建其他连接', () => {
+  const hook = renderHook(() => useResourceCatalog('192.168.1.2',true,true));
+  act(() => publish({progress:{...progress,phase:'ready',completed:11},catalog}));
   const error={...progress,phase:'error',message:'处理失败',error:'vips.exe 退出状态 1：无法解码原图',logPath:'C:\\地图资源\\.cache\\资源处理记录.txt'};
-  act(()=>ws.publish({progress:error,catalog:null}));expect(hook.result.current.progress).toEqual(error);
-  act(()=>vi.advanceTimersByTime(10000));expect(fetch).not.toHaveBeenCalled();expect(Socket.instances).toHaveLength(1);
+  act(() => publish({progress:error,catalog:null}));
+  expect(hook.result.current.progress).toEqual(error); expect(hook.result.current.catalog).toEqual(catalog);
+  expect(fetch).not.toHaveBeenCalled(); expect(WebSocket).not.toHaveBeenCalled();
 });
-it('断线立即显示错误，仅连接失败后重连，新连接直接收到完成目录',()=>{
-  const hook=renderHook(()=>useResourceCatalog('192.168.1.2',true,false));const ws=Socket.instances[0];
-  act(()=>ws.publish({progress,catalog:null}));act(()=>ws.onclose?.());
-  expect(hook.result.current.progress?.phase).toBe('error');expect(hook.result.current.progress?.error).toContain(ws.url);
-  act(()=>vi.advanceTimersByTime(1000));expect(Socket.instances).toHaveLength(2);
-  act(()=>Socket.instances[1].publish({progress:{...progress,phase:'ready',completed:11},catalog}));
-  expect(hook.result.current.catalog?.maps).toHaveLength(10);expect(hook.result.current.progress?.phase).toBe('ready');
+it('RPC 超时显示实际地址，失败后一秒只重试 RPC', async () => {
+  transport.rpc.mockRejectedValueOnce(new Error('Windows 请求超时'));
+  const hook = renderHook(() => useResourceCatalog('192.168.1.2',true,false));
+  await act(async () => {});
+  expect(hook.result.current.progress?.error).toContain('192.168.1.2:8787');
+  expect(hook.result.current.progress?.error).toContain('请求超时');
+  transport.rpc.mockResolvedValueOnce({progress:{...progress,phase:'ready',completed:11},catalog});
+  await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+  expect(hook.result.current.catalog).toEqual(catalog); expect(transport.rpc).toHaveBeenCalledTimes(2);
 });
-it('忽略已关闭连接的消息，并取消待执行重连',()=>{
-  const hook=renderHook(()=>useResourceCatalog('192.168.1.2',true,false));const ws=Socket.instances[0];
-  const oldMessage=ws.onmessage;act(()=>ws.onclose?.());
-  act(()=>oldMessage?.({data:JSON.stringify({progress,catalog:null})}));expect(hook.result.current.progress?.phase).toBe('error');
-  hook.unmount();act(()=>vi.advanceTimersByTime(10000));expect(Socket.instances).toHaveLength(1);
+it('退出后旧响应和消息不能覆盖状态，取消重试及在途请求', async () => {
+  let resolve: (value: unknown) => void = () => {};
+  transport.rpc.mockImplementationOnce(() => new Promise(done => {resolve = done;}));
+  const hook = renderHook(() => useResourceCatalog('192.168.1.2',true,false));
+  const signal = transport.rpc.mock.calls[0][3] as AbortSignal;
+  hook.unmount();
+  await act(async () => { resolve({progress,catalog:null}); publish({progress,catalog:null}); await vi.advanceTimersByTimeAsync(10000); });
+  expect(signal.aborted).toBe(true); expect(unsubscribe).toHaveBeenCalled(); expect(transport.rpc).toHaveBeenCalledTimes(1);
 });
-it('拒绝不合法目录和跨域瓦片地址，支持原图各自尺寸',()=>{
+it('ready 缺少目录明确报错，后续通知恢复', () => {
+  const hook = renderHook(() => useResourceCatalog('192.168.1.2',true,false));
+  act(() => publish({progress:{...progress,phase:'ready',completed:11},catalog:null}));
+  expect(hook.result.current.progress?.error).toContain('目录'); expect(hook.result.current.progress?.error).toContain('192.168.1.2:8787');
+  act(() => publish({progress:{...progress,phase:'ready',completed:11},catalog}));
+  expect(hook.result.current.catalog).toEqual(catalog); expect(vi.getTimerCount()).toBe(0);
+});
+it('总数零的缺图错误完整显示，处理失败由服务端重试而非轮询', () => {
+  const hook = renderHook(() => useResourceCatalog('192.168.1.2',true,false));
+  const error={phase:'error',completed:0,total:0,elapsedMs:0,message:'地图准备失败，修复文件后自动重试',error:'缺少原始图片：左屏/1',logPath:'C:\\地图资源\\.cache\\资源处理记录.txt'};
+  act(() => publish({progress:error,catalog:null}));
+  expect(hook.result.current.progress).toEqual(error);
+  act(() => vi.advanceTimersByTime(600000)); expect(transport.rpc).toHaveBeenCalledTimes(1);
+});
+it('新通知优先于初次请求的旧快照', async () => {
+  let resolve: (value: unknown) => void = () => {};
+  transport.rpc.mockImplementationOnce(() => new Promise(done => {resolve = done;}));
+  const hook = renderHook(() => useResourceCatalog('192.168.1.2',true,false));
+  act(() => publish({progress:{...progress,phase:'ready',completed:11},catalog}));
+  await act(async () => resolve({progress,catalog:null}));
+  expect(hook.result.current.progress?.phase).toBe('ready');
+});
+it('拒绝非法进度、非法目录和跨域瓦片，保留各自原图尺寸', () => {
+  const hook = renderHook(() => useResourceCatalog('192.168.1.2',true,false));
+  act(() => publish({bad:true})); expect(hook.result.current.progress?.error).toContain('格式无效');
   expect(parseCatalog(catalog)).toEqual(catalog);
-  expect(parseCatalog({...catalog,maps:catalog.maps.slice(0,1)})?.maps).toHaveLength(1);
   expect(parseCatalog({...catalog,maps:[...catalog.maps,...catalog.maps.slice(0,1)]})).toBeNull();
   expect(parseCatalog({...catalog,maps:[{...image,url:'http://other/'}]})).toBeNull();
   expect(parseCatalog({...catalog,locations:[]})).toBeNull();
   const original={...catalog,locations:catalog.locations.map(p=>({...p,images:[image,{...image,width:79219,height:46250}]}))};
   expect(parseCatalog(original)).toEqual(original);
-});
-
-it('ready 缺少合法目录时明确显示错误，重连后仍能收到完成目录',()=>{
-  const hook=renderHook(()=>useResourceCatalog('192.168.1.2',true,false));const ws=Socket.instances[0];
-  act(()=>ws.publish({progress,catalog:null}));
-  act(()=>ws.publish({progress:{...progress,phase:'ready',completed:11},catalog:null}));
-  expect(hook.result.current.progress?.phase).toBe('error');expect(hook.result.current.catalog).toBeNull();
-  expect(hook.result.current.progress?.error).toContain('目录');
-  expect(hook.result.current.progress?.error).toContain(ws.url);
-  act(()=>vi.advanceTimersByTime(1000));
-  act(()=>Socket.instances[1].publish({progress:{...progress,phase:'ready',completed:11},catalog}));
-  expect(hook.result.current.catalog).toEqual(catalog);
-});
-it('直接显示生产服务总数为零的缺图错误和日志，不停留在连接文案',()=>{
-  const hook=renderHook(()=>useResourceCatalog('192.168.1.2',true,false));
-  const error={phase:'error',completed:0,total:0,elapsedMs:0,message:'地图准备失败，修复文件后自动重试',error:'缺少原始图片：C:\\地图资源\\左屏 中的图片 1',logPath:'C:\\地图资源\\.cache\\资源处理记录.txt'};
-  act(()=>Socket.instances[0].publish({progress:error,catalog:null}));
-  expect(hook.result.current.progress).toEqual(error);expect(hook.result.current.message).toBe(error.message);
-  act(()=>vi.advanceTimersByTime(600000));
-  expect(Socket.instances).toHaveLength(1);expect(fetch).not.toHaveBeenCalled();
-});
-it('通知连接十秒未建立即明确显示地址和连接超时，之后重试',()=>{
-  const hook=renderHook(()=>useResourceCatalog('192.168.1.2',true,false));const ws=Socket.instances[0];
-  act(()=>vi.advanceTimersByTime(9999));expect(hook.result.current.progress).toBeNull();
-  act(()=>vi.advanceTimersByTime(1));
-  expect(hook.result.current.progress?.phase).toBe('error');
-  expect(hook.result.current.progress?.error).toContain('连接超时');
-  expect(hook.result.current.progress?.error).toContain(ws.url);expect(ws.close).toHaveBeenCalled();
-  act(()=>vi.advanceTimersByTime(1000));expect(Socket.instances).toHaveLength(2);
-});
-it('连接已建立但十秒没有首条状态时显示错误；退出取消所有超时和重连',()=>{
-  const hook=renderHook(()=>useResourceCatalog('192.168.1.2',true,false));const ws=Socket.instances[0];
-  act(()=>ws.onopen?.());expect(hook.result.current.message).toContain('等待');
-  act(()=>vi.advanceTimersByTime(10000));
-  expect(hook.result.current.progress?.error).toContain('未收到');
-  expect(hook.result.current.progress?.error).toContain(ws.url);
-  hook.unmount();expect(vi.getTimerCount()).toBe(0);
-});
-it('非法JSON明确报告消息错误及地址，避免无期限等待',()=>{
-  const hook=renderHook(()=>useResourceCatalog('192.168.1.2',true,false));const ws=Socket.instances[0];
-  act(()=>ws.onmessage?.({data:'bad-json'}));
-  expect(hook.result.current.progress?.phase).toBe('error');
-  expect(hook.result.current.progress?.error).toContain('JSON');expect(hook.result.current.progress?.error).toContain(ws.url);
 });

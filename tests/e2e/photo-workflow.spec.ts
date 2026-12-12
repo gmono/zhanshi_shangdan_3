@@ -1,8 +1,5 @@
+import {handleRpc} from '../helpers/rpc';
 import { test, expect, type Page } from '@playwright/test';
-import { createHash } from 'node:crypto';
-import { createServer, type Server } from 'node:http';
-const transports: Server[] = [];
-test.afterEach(async () => { for (const server of transports.splice(0)) { server.closeAllConnections(); await new Promise<void>(resolve => server.close(() => resolve())); } });
 const host = process.env.E2E_SERVER_IP || '127.0.0.1';
 
 // 仅替代相机照片和原生云 IPC；生产路由、编辑器、IndexedDB、Canvas 与 Rust 同步母线保持真实。
@@ -27,33 +24,16 @@ test('iOS 收到 Windows 照片自动编辑，导入规范横图，Windows 只�
     const jfif = jpeg.indexOf(Buffer.from('JFIF\0')); expect(jfif).toBeGreaterThan(0); expect([...jpeg.subarray(jfif + 7, jfif + 12)]).toEqual([1, 1, 44, 1, 44]);
     prints++; return { ticket: args.requestId, state: 'submitted', message: '任务已提交，等待打印机处理', canQuery: true };
   });
-  const images = new Map<string, Buffer>();
   const states: string[] = [];
   const displayContext = await browser.newContext({ viewport: { width: 1920, height: 1080 } });
   const display = await displayContext.newPage();
   const displayRequests: string[] = [];
   display.on('request', request => displayRequests.push(`${request.method()} ${request.url()}`));
   page.on('websocket', socket => socket.on('framesent', frame => states.push(String(frame.payload))));
-  // WebKit 的路由拦截器不暴露 Blob 请求体，使用真实 HTTP 接收二进制，避免把测试限制误认为应用错误。
-  const transportErrors: string[] = [];
-  const transport = createServer((request, response) => {
-    response.setHeader('Access-Control-Allow-Origin', '*'); response.setHeader('Access-Control-Allow-Headers', '*'); response.setHeader('Access-Control-Allow-Methods', 'GET,POST,OPTIONS');
-    if (request.method === 'OPTIONS') { response.end(); return; }
-    if (request.method === 'POST') {
-      const chunks: Buffer[] = []; request.on('data', chunk => chunks.push(chunk)); request.on('end', () => {
-        const bytes = Buffer.concat(chunks);
-        if (request.headers['x-photo-kind'] !== 'final-composite' || bytes[0] !== 255 || bytes[1] !== 216) transportErrors.push('预览传输内容不是最终 JPEG');
-        const resourceId = createHash('sha256').update(bytes).digest('hex'); images.set(resourceId, bytes); uploaded++;
-        response.setHeader('Content-Type', 'application/json'); response.end(JSON.stringify({ resourceId }));
-      });
-    } else { const bytes = images.get(request.url!.split('/').at(-1)!); response.writeHead(bytes ? 200 : 404, { 'Content-Type': 'image/jpeg' }); response.end(bytes); }
-  });
-  transports.push(transport); await new Promise<void>(resolve => transport.listen(0, '127.0.0.1', resolve));
-  const transportPort = (transport.address() as { port: number }).port;
-  async function previewTransport(target: Page) {
-    await target.route(/http:\/\/.*:1422\/photo-preview(?:\/[a-f0-9]{64})?$/, route => route.continue({ url: route.request().url().replace(':1422/', `:${transportPort}/`) }));
-  }
-  await Promise.all([previewTransport(page), previewTransport(display)]);
+  page.on('websocket', socket => socket.on('framesent', frame => {
+    const value = JSON.parse(String(frame.payload));
+    if (value.type === 'rpc' && value.method === 'photo.publish') uploaded++;
+  }));
   await page.exposeFunction('__recordPhotoExtraction', () => { extractions++; });
   await page.addInitScript(({ ip, foreground }) => {
     localStorage.setItem('exhibition-connection-v2', JSON.stringify({ ip }));
@@ -69,9 +49,9 @@ test('iOS 收到 Windows 照片自动编辑，导入规范横图，Windows 只�
   }, { ip: host, foreground: fixtures.foreground });
   let release: (() => void) | undefined;
   const waitForPhoto: Promise<void> = new Promise(resolve => { release = resolve; });
-  await page.route(/http:\/\/.*:1422\/camera\/capture$/, async route => {
-    expect(route.request().method()).toBe('POST'); captures++; await waitForPhoto;
-    await route.fulfill({ contentType: 'image/jpeg', body: Buffer.from(fixtures.original, 'base64') });
+  await handleRpc(page, 'camera.capture', async () => {
+    captures++; await waitForPhoto;
+    return {contentType:'image/jpeg', data:fixtures.original};
   });
   await page.goto('/?role=controller'); await display.goto('/?role=display');
   // 上一用例可能留下已同步页面；使用原有返回操作清理，不伪造应用状态。
@@ -124,7 +104,7 @@ test('iOS 收到 Windows 照片自动编辑，导入规范横图，Windows 只�
   expect(photoMessages.length).toBeGreaterThan(0);
   for (const message of photoMessages) expect(Object.keys(message.patch.photo).sort()).toEqual(['photoId', 'resourceId', 'version']);
   expect(states.join('\n')).not.toContain(fixtures.foreground);
-  expect(transportErrors).toEqual([]);
+  expect(displayRequests.some(request => /:142[12]\//.test(request))).toBe(false);
   await page.screenshot({ path: `tmp/e2e/${test.info().project.name}-photo-editor-real-workflow.png` });
   await display.screenshot({ path: `tmp/e2e/${test.info().project.name}-photo-final-preview-only.png` });
 

@@ -1,5 +1,3 @@
-using System.Net;
-using System.Net.Http.Json;
 using System.Text.Json.Nodes;
 using Microsoft.Playwright;
 using Xunit;
@@ -28,52 +26,50 @@ public sealed class CameraWorkflowTests(CameraFixture fixture)
         Assert.Equal(previous.ToJsonString(), (await fixture.Get("/camera/config")).ToJsonString());
 
         var config = new JsonObject { ["protocol"] = "onvif", ["address"] = "127.0.0.1", ["sipPort"] = 5060, ["deviceId"] = "", ["channelId"] = "", ["password"] = "wrong", ["onvifPort"] = fixture.Device.HttpPort, ["servicePath"] = "/onvif/device_service", ["username"] = VirtualCamera.Username, ["profileToken"] = "" };
-        async Task<HttpResponseMessage> Test() => await fixture.Api.PostAsJsonAsync("/camera/test-connection", new { config, revision = (long)previous["revision"]! });
-        using (var bad = await Test()) { Assert.Equal(HttpStatusCode.BadGateway, bad.StatusCode); Assert.Contains("密码", await bad.Content.ReadAsStringAsync()); }
+        async Task<JsonObject> Test() => await fixture.Rpc("camera.config.test", new { config, revision = (long)previous["revision"]! });
+        Assert.Contains("密码", (await Assert.ThrowsAsync<Exception>(Test)).Message);
         Assert.Equal(previous.ToJsonString(), (await fixture.Get("/camera/config")).ToJsonString());
         config["password"] = VirtualCamera.Password;
-        using var tested = await Test();
-        var result = (await tested.Content.ReadFromJsonAsync<JsonObject>())!;
-        Assert.True(tested.IsSuccessStatusCode, result.ToJsonString());
+        var result = await Test();
         Assert.Equal(2, result["profiles"]!.AsArray().Count);
         Assert.Equal(previous.ToJsonString(), (await fixture.Get("/camera/config")).ToJsonString());
         // 令牌绑定全部输入；认证后改变通道不能绕过重新测试。
         config["profileToken"] = "second";
-        using (var invalid = await fixture.Api.PostAsJsonAsync("/camera/config", new { config, testToken = (string)result["testToken"]! })) Assert.Equal(HttpStatusCode.PreconditionFailed, invalid.StatusCode);
-        using var second = await Test(); Assert.True(second.IsSuccessStatusCode, await second.Content.ReadAsStringAsync());
-        var grant = (await second.Content.ReadFromJsonAsync<JsonObject>())!;
-        using (var saved = await fixture.Api.PostAsJsonAsync("/camera/config", new { config, testToken = (string)grant["testToken"]! })) Assert.True(saved.IsSuccessStatusCode, await saved.Content.ReadAsStringAsync());
-        await CameraFixture.Eventually(async () => (bool)(await fixture.Get("/camera/status"))["streaming"]!, "实际 RTSP 视频解码");
-        var state = await fixture.Get("/camera/status");
+        await Assert.ThrowsAsync<Exception>(() => fixture.Rpc("camera.config.save", new { config, testToken = (string)result["testToken"]! }));
+        var grant = await Test();
+        await fixture.Rpc("camera.config.save", new { config, testToken = (string)grant["testToken"]! });
+        await CameraFixture.AssertNoSidePorts();
+        await CameraFixture.Eventually(async () => (bool)(await fixture.Rpc("camera.status"))["streaming"]!, "实际 RTSP 视频解码");
+        var state = await fixture.Rpc("camera.status");
         Assert.True((long)state["decoded"]! > 0);
         fixture.AssertInstalledDecoder();
         Assert.True((bool)state["capabilities"]!["zoom"]!); Assert.True((bool)state["capabilities"]!["focus"]!);
-        using (var capture = await fixture.Api.PostAsJsonAsync("/camera/capture", new { }))
-        {
-            Assert.True(capture.IsSuccessStatusCode, capture.StatusCode.ToString());
-            var jpeg = await capture.Content.ReadAsByteArrayAsync(); Assert.True(jpeg.Length > 100); Assert.Equal(new byte[] { 255, 216 }, jpeg[..2]);
-            await File.WriteAllBytesAsync(Path.Combine(fixture.Report, "actual-rtsp-capture.jpg"), jpeg);
-        }
+        var capture = await fixture.Rpc("camera.capture");
+        var jpeg = Convert.FromBase64String((string)capture["data"]!);
+        Assert.Equal("image/jpeg", (string)capture["contentType"]!); Assert.True(jpeg.Length > 100); Assert.Equal(new byte[] { 255, 216 }, jpeg[..2]);
+        await File.WriteAllBytesAsync(Path.Combine(fixture.Report, "actual-rtsp-capture.jpg"), jpeg);
         foreach (var (axis, action) in new[] { ("zoom", "in"), ("zoom", "stop"), ("focus", "near"), ("focus", "stop") })
-        { using var command = await fixture.Api.PostAsJsonAsync($"/camera/{axis}", new { action, speed = 80 }); Assert.True(command.IsSuccessStatusCode, await command.Content.ReadAsStringAsync()); }
+        { var command = await fixture.Rpc("camera.control", new { axis, action, speed = 80 }); Assert.True((bool)command["ok"]!); }
         Assert.Contains("ContinuousMove", fixture.Device.Operations); Assert.Contains("Move", fixture.Device.Operations); Assert.Contains("Stop", fixture.Device.Operations);
         var savedConfig = await fixture.Get("/camera/config"); Assert.Equal("", (string?)savedConfig["config"]!["password"]);
         Assert.DoesNotContain(VirtualCamera.Password, savedConfig.ToJsonString());
-        using (var replay = await fixture.Api.PostAsJsonAsync("/camera/config", new { config, testToken = (string)grant["testToken"]! })) Assert.Equal(HttpStatusCode.PreconditionFailed, replay.StatusCode);
+        await Assert.ThrowsAsync<Exception>(() => fixture.Rpc("camera.config.save", new { config, testToken = (string)grant["testToken"]! }));
         // 设备接受 TCP 但迟迟不回应 SOAP：生产请求必须超时，不能更改有效配置。
         fixture.Device.SoapResponseDelay = TimeSpan.FromSeconds(7);
         try
         {
-            using var timeout = await fixture.Api.PostAsJsonAsync("/camera/test-connection", new { config, revision = (long)savedConfig["revision"]! });
-            Assert.Equal(HttpStatusCode.BadGateway, timeout.StatusCode);
-            Assert.Contains("无法连接摄像头服务", await timeout.Content.ReadAsStringAsync());
+            var timeout = await Assert.ThrowsAsync<Exception>(() => fixture.Rpc("camera.config.test", new { config, revision = (long)savedConfig["revision"]! }));
+            Assert.Contains("无法连接摄像头服务", timeout.Message);
             Assert.Equal(savedConfig.ToJsonString(), (await fixture.Get("/camera/config")).ToJsonString());
-            Assert.True((bool)(await fixture.Get("/camera/status"))["streaming"]!);
+            Assert.True((bool)(await fixture.Rpc("camera.status"))["streaming"]!);
         }
         finally { fixture.Device.SoapResponseDelay = TimeSpan.Zero; }
         var context = await fixture.Browser.NewContextAsync(new() { ViewportSize = new() { Width = 1194, Height = 834 }, HasTouch = true });
         await context.Tracing.StartAsync(new() { Screenshots = true, Snapshots = true });
         var page = await context.NewPageAsync();
+        var sockets = new List<string>(); var sideRequests = new List<string>();
+        page.WebSocket += (_, socket) => sockets.Add(socket.Url);
+        page.Request += (_, request) => { if (System.Text.RegularExpressions.Regex.IsMatch(request.Url, @":142[12]/|/(?:camera|photo-preview|zoomify)/")) sideRequests.Add(request.Url); };
         try
         {
             await page.AddInitScriptAsync("localStorage.setItem('exhibition-connection-v2',JSON.stringify({ip:'127.0.0.1'}))");
@@ -136,16 +132,37 @@ public sealed class CameraWorkflowTests(CameraFixture fixture)
             await page.GetByRole(AriaRole.Heading, new() { Name = "拍照", Exact = true }).ClickAsync();
             await page.Keyboard.UpAsync("ArrowUp");
             await CameraFixture.Eventually(() => Task.FromResult(fixture.Device.Operations.Count(operation => operation == "Stop") > stops), "遥控区失焦停止");
+            var touch = await context.NewCDPSessionAsync(page);
+            moves = fixture.Device.Operations.Count(operation => operation == "ContinuousMove");
+            await touch.SendAsync("Input.dispatchTouchEvent", new Dictionary<string, object> { ["type"] = "touchStart", ["touchPoints"] = new[] { new { x, y } } });
+            await touch.SendAsync("Input.dispatchTouchEvent", new Dictionary<string, object> { ["type"] = "touchMove", ["touchPoints"] = new[] { new { x = x + 120, y } } });
+            await CameraFixture.Eventually(() => Task.FromResult(fixture.Device.Operations.Count(operation => operation == "ContinuousMove") >= moves + 4), "真实触摸持有超过两秒持续变倍");
+            stops = fixture.Device.Operations.Count(operation => operation == "Stop");
+            await touch.SendAsync("Input.dispatchTouchEvent", new Dictionary<string, object> { ["type"] = "touchEnd", ["touchPoints"] = Array.Empty<object>() });
+            await CameraFixture.Eventually(() => Task.FromResult(fixture.Device.Operations.Count(operation => operation == "Stop") > stops), "真实触摸释放停止");
+            moves = fixture.Device.Operations.Count(operation => operation == "Move");
+            await touch.SendAsync("Input.dispatchTouchEvent", new Dictionary<string, object> { ["type"] = "touchStart", ["touchPoints"] = new[] { new { x, y } } });
+            await touch.SendAsync("Input.dispatchTouchEvent", new Dictionary<string, object> { ["type"] = "touchMove", ["touchPoints"] = new[] { new { x, y = y + 90 } } });
+            await CameraFixture.Eventually(() => Task.FromResult(fixture.Device.Operations.Count(operation => operation == "Move") > moves), "真实触摸远焦操作");
+            stops = fixture.Device.Operations.Count(operation => operation == "Stop");
+            await touch.SendAsync("Input.dispatchTouchEvent", new Dictionary<string, object> { ["type"] = "touchEnd", ["touchPoints"] = Array.Empty<object>() });
+            await CameraFixture.Eventually(() => Task.FromResult(fixture.Device.Operations.Count(operation => operation == "Stop") > stops), "远焦释放后设备停止，再模拟设备掉线");
+            await touch.DetachAsync();
             fixture.Device.DisconnectStreams();
-            await CameraFixture.Eventually(async () => !(bool)(await fixture.Get("/camera/status"))["streaming"]!, "断线状态与帧过期");
+            await CameraFixture.Eventually(async () => !(bool)(await fixture.Rpc("camera.status"))["streaming"]!, "断线状态与帧过期");
             await Expect(page.Locator(".camera-remote-link")).Not.ToHaveTextAsync("已连接");
             if (fixture.NativeDisplay is { } offlineDisplay) await Expect(offlineDisplay.Locator(".camera-waiting")).ToBeVisibleAsync();
-            using (var capture = await fixture.Api.PostAsJsonAsync("/camera/capture", new { })) Assert.Equal(HttpStatusCode.ServiceUnavailable, capture.StatusCode);
+            await Assert.ThrowsAsync<Exception>(() => fixture.Rpc("camera.capture"));
             fixture.Device.Online = true;
-            await CameraFixture.Eventually(async () => (bool)(await fixture.Get("/camera/status"))["streaming"]!, "设备恢复后重新解码", 30);
+            await CameraFixture.Eventually(async () => (bool)(await fixture.Rpc("camera.status"))["streaming"]!, "设备恢复后重新解码", 30);
             await Expect(page.Locator(".camera-remote-link")).ToHaveTextAsync("已连接");
             if (fixture.NativeDisplay is { } recoveredDisplay) await Expect(recoveredDisplay.Locator(".camera-waiting")).ToHaveCountAsync(0);
+            var observer = await context.NewPageAsync();
+            await observer.GotoAsync(fixture.Origin + "/camera?role=controller");
+            await Expect(observer.Locator(".camera-remote")).ToBeVisibleAsync();
+            await page.BringToFrontAsync();
             await page.GetByRole(AriaRole.Button, new() { Name = "拍照", Exact = true }).ClickAsync();
+            await Expect(observer.GetByRole(AriaRole.Button, new() { Name = "返回拍照", Exact = true })).ToBeVisibleAsync();
             await Expect(page.GetByRole(AriaRole.Main, new() { Name = "照片编辑", Exact = true })).ToBeVisibleAsync();
             await Expect(page.Locator(".photo-editor-stage img")).ToBeVisibleAsync();
             await CameraFixture.Eventually(async () => await page.Locator(".photo-editor-stage img").EvaluateAsync<int>("image => image.naturalWidth") == 320, "真实拍照进入编辑页");
@@ -155,9 +172,14 @@ public sealed class CameraWorkflowTests(CameraFixture fixture)
             await page.Locator("ion-alert:visible button").Filter(new() { HasText = "继续编辑" }).ClickAsync();
             await Expect(page.Locator("ion-alert:visible")).ToHaveCountAsync(0);
             await Expect(page.Locator(".photo-editor-stage")).ToBeVisibleAsync();
-            await page.GetByRole(AriaRole.Button, new() { Name = "返回拍照", Exact = true }).ClickAsync();
-            await page.Locator("ion-alert:visible button").Filter(new() { HasText = "放弃照片" }).ClickAsync();
+            await observer.BringToFrontAsync();
+            await observer.GetByRole(AriaRole.Button, new() { Name = "返回拍照", Exact = true }).ClickAsync();
+            await observer.Locator("ion-alert:visible button").Filter(new() { HasText = "放弃照片" }).ClickAsync();
+            await Expect(observer.Locator(".camera-remote")).ToBeVisibleAsync();
             await Expect(page.Locator(".camera-remote")).ToBeVisibleAsync();
+            Assert.Single(sockets, url => new Uri(url).Port == 8787);
+            Assert.Empty(sideRequests);
+            await observer.CloseAsync();
             if (fixture.NativeDisplay is { } returnedDisplay)
             {
                 await Expect(returnedDisplay.Locator(".camera-canvas")).ToBeVisibleAsync();
@@ -166,7 +188,8 @@ public sealed class CameraWorkflowTests(CameraFixture fixture)
         }
         catch
         {
-            await page.ScreenshotAsync(new() { Path = Path.Combine(fixture.Report, "camera-workflow-failed.png") });
+            try { await File.WriteAllTextAsync(Path.Combine(fixture.Report, "camera-workflow-failed.txt"), await page.Locator("body").InnerTextAsync(new() { Timeout = 5000 })); } catch { }
+            try { await page.ScreenshotAsync(new() { Path = Path.Combine(fixture.Report, "camera-workflow-failed.png"), Timeout = 5000 }); } catch { }
             if (fixture.NativeDisplay is { IsClosed: false } display) await display.ScreenshotAsync(new() { Path = Path.Combine(fixture.Report, "native-camera-failed.png") });
             throw;
         }
@@ -174,20 +197,15 @@ public sealed class CameraWorkflowTests(CameraFixture fixture)
         // 切换到另一发现端点后重新测试并明确保存，旧配置不能继续作为当前设备。
         var beforeSwitch = await fixture.Get("/camera/config");
         config["servicePath"] = "/onvif/second";
-        using (var testedSwitch = await fixture.Api.PostAsJsonAsync("/camera/test-connection", new { config, revision = (long)beforeSwitch["revision"]! }))
-        {
-            Assert.True(testedSwitch.IsSuccessStatusCode, await testedSwitch.Content.ReadAsStringAsync());
-            Assert.Equal(beforeSwitch.ToJsonString(), (await fixture.Get("/camera/config")).ToJsonString());
-            var switchGrant = (await testedSwitch.Content.ReadFromJsonAsync<JsonObject>())!;
-            using var savedSwitch = await fixture.Api.PostAsJsonAsync("/camera/config", new { config, testToken = (string)switchGrant["testToken"]! });
-            Assert.True(savedSwitch.IsSuccessStatusCode, await savedSwitch.Content.ReadAsStringAsync());
-        }
+        var switchGrant = await fixture.Rpc("camera.config.test", new { config, revision = (long)beforeSwitch["revision"]! });
+        Assert.Equal(beforeSwitch.ToJsonString(), (await fixture.Get("/camera/config")).ToJsonString());
+        await fixture.Rpc("camera.config.save", new { config, testToken = (string)switchGrant["testToken"]! });
         Assert.Equal("/onvif/second", (string?)(await fixture.Get("/camera/config"))["config"]!["servicePath"]);
-        await CameraFixture.Eventually(async () => (bool)(await fixture.Get("/camera/status"))["streaming"]!, "切换设备后实际解码", 30);
+        await CameraFixture.Eventually(async () => (bool)(await fixture.Rpc("camera.status"))["streaming"]!, "切换设备后实际解码", 30);
         var persisted = (await fixture.Get("/camera/config")).ToJsonString();
         await fixture.RestartService();
         Assert.Equal(persisted, (await fixture.Get("/camera/config")).ToJsonString());
-        await CameraFixture.Eventually(async () => (bool)(await fixture.Get("/camera/status"))["streaming"]!, "重启从已保存配置恢复真实取流", 30);
+        await CameraFixture.Eventually(async () => (bool)(await fixture.Rpc("camera.status"))["streaming"]!, "重启从已保存配置恢复真实取流", 30);
         fixture.AssertInstalledDecoder();
     }
 
@@ -224,7 +242,7 @@ public sealed class CameraWorkflowTests(CameraFixture fixture)
             await modal.GetByRole(AriaRole.Button, new() { Name = "关闭", Exact = true }).ClickAsync();
             await Expect(page.Locator("ion-modal:visible")).ToHaveCountAsync(0);
             // 关闭会取消控制端请求；Windows 已发出的三秒发现窗口可以自然结束。
-            await CameraFixture.Eventually(async () => { using var response = await fixture.Api.GetAsync("/camera/devices"); return response.StatusCode != HttpStatusCode.TooManyRequests; }, "取消后搜索服务释放");
+            await CameraFixture.Eventually(async () => { try { await fixture.Rpc("camera.devices"); return true; } catch (Exception error) when (error.Message.Contains("搜索")) { return false; } }, "取消后搜索服务释放");
             await settings.GetByRole(AriaRole.Button, new() { Name = "搜索摄像头", Exact = true }).ClickAsync();
             await Expect(modal.GetByText("未找到摄像头", new() { Exact = true })).ToBeVisibleAsync(new() { Timeout = 15000 });
             Assert.Equal(before, (await fixture.Get("/camera/config")).ToJsonString());
@@ -260,11 +278,11 @@ public sealed class CameraWorkflowTests(CameraFixture fixture)
                 await save.ClickAsync();
                 await Expect(settings.GetByRole(AriaRole.Status)).ToHaveTextAsync("已保存");
                 Assert.Equal("second", (string?)(await fixture.Get("/camera/config"))["config"]!["profileToken"]);
-                await CameraFixture.Eventually(async () => (bool)(await fixture.Get("/camera/status"))["streaming"]!, "界面保存后真实出帧");
+                await CameraFixture.Eventually(async () => (bool)(await fixture.Rpc("camera.status"))["streaming"]!, "界面保存后真实出帧");
             }
             Assert.Empty(errors);
         }
-        catch { await page.ScreenshotAsync(new() { Path = Path.Combine(fixture.Report, $"settings-{width}-failed.png") }); throw; }
+        catch { try { await page.ScreenshotAsync(new() { Path = Path.Combine(fixture.Report, $"settings-{width}-failed.png"), Timeout = 5000 }); } catch { } throw; }
         finally { await context.Tracing.StopAsync(new() { Path = Path.Combine(fixture.Report, $"settings-{width}-trace.zip") }); await context.CloseAsync(); }
     }
 }

@@ -2,7 +2,7 @@ use futures_util::{SinkExt, StreamExt};
 use serde_json::{json, Value};
 use std::{collections::HashMap, sync::{Arc, atomic::{AtomicU64, Ordering}}};
 use tokio::{net::{TcpListener, TcpStream, UdpSocket}, sync::{mpsc, oneshot, Mutex}, task::JoinHandle, time::{interval, timeout_at, Duration, Instant, MissedTickBehavior}};
-use tokio_tungstenite::{accept_async, tungstenite::Message};
+use tokio_tungstenite::{accept_async_with_config, tungstenite::{Message, protocol::WebSocketConfig}};
 
 type Tx = mpsc::UnboundedSender<Message>;
 #[cfg(not(test))]
@@ -128,7 +128,7 @@ fn merge_state_patch(base: Option<&Value>, page_id: &str, patch: &Value, replace
     valid_state(&next).then_some(next)
 }
 
-// 所有调用都在 relay 锁内完成，编号与入发送队列顺序一致。
+// 状态消息在房间锁内编号与排队；RPC 结果独立关联 sourceId。
 fn sync_message(mut value: Value) -> Message {
     static NEXT_MESSAGE_ID: AtomicU64 = AtomicU64::new(1);
     value["id"] = json!(NEXT_MESSAGE_ID.fetch_add(1, Ordering::Relaxed));
@@ -191,13 +191,30 @@ pub async fn discover_displays() -> Result<Vec<serde_json::Value>, String> {
     Ok(results)
 }
 
+async fn dispatch_rpc(owner: u64, method: &str, params: Value) -> Result<Value, String> {
+    #[cfg(not(target_os = "ios"))]
+    {
+        if method.starts_with("resources.") { return crate::tile_server::rpc(method, params).await; }
+        crate::camera::rpc(owner, method, params).await
+    }
+    #[cfg(target_os = "ios")]
+    { let _ = (owner, method, params); Err("iOS 不提供 Windows 服务".into()) }
+}
+
+fn rpc_response(source_id: u64, result: Result<Value, String>) -> Message {
+    sync_message(match result {
+        Ok(result) => json!({"type":"rpc_result","sourceId":source_id,"result":result}),
+        Err(error) => json!({"type":"rpc_result","sourceId":source_id,"error":error}),
+    })
+}
+
 async fn accept_loop(listener: TcpListener, relay: Arc<Mutex<Relay>>) {
     while let Ok((stream, _)) = listener.accept().await {
         let state = relay.clone(); tokio::spawn(async move { let _ = handle_client(stream, state).await; });
     }
 }
 async fn handle_client(stream: TcpStream, relay: Arc<Mutex<Relay>>) -> Result<(), String> {
-    let request = stream; let mut ws = accept_async(request).await.map_err(|e| e.to_string())?;
+    let request = stream; let mut ws = accept_async_with_config(request, Some(WebSocketConfig::default().max_message_size(Some(24 * 1024 * 1024)).max_frame_size(Some(24 * 1024 * 1024)))).await.map_err(|e| e.to_string())?;
     // tungstenite exposes the request URI only through the handshake callback; clients send role/room as first message.
     let first = ws.next().await.ok_or("缺少连接参数")?.map_err(|e| e.to_string())?;
     let text = first.into_text().map_err(|_| "连接参数格式错误")?;
@@ -224,6 +241,30 @@ async fn handle_client(stream: TcpStream, relay: Arc<Mutex<Relay>>) -> Result<()
         }));
         for (_, peer) in room.peers.values() { let _ = peer.send(presence.clone()); }
         id
+    };
+    #[cfg(not(target_os = "ios"))]
+    let resources_task = {
+        let tx = tx.clone();
+        tokio::spawn(async move {
+            let mut updates = crate::tile_server::subscribe();
+            loop {
+                let value = updates.borrow_and_update().clone();
+                if tx.send(sync_message(json!({"type":"event", "topic":"resources", "value":value}))).is_err() { break; }
+                if updates.changed().await.is_err() { break; }
+            }
+        })
+    };
+    let rpc_limit = Arc::new(tokio::sync::Semaphore::new(32));
+    let mut rpc_tasks = tokio::task::JoinSet::new();
+    let (control_tx, mut control_rx) = mpsc::channel::<(u64, Value)>(32);
+    let control_task = {
+        let response = tx.clone();
+        tokio::spawn(async move {
+            while let Some((source_id, params)) = control_rx.recv().await {
+                let result = dispatch_rpc(id, "camera.control", params).await;
+                if response.send(rpc_response(source_id, result)).is_err() { break; }
+            }
+        })
     };
     let (pong_tx, mut pong_rx) = mpsc::unbounded_channel::<Vec<u8>>();
     let (writer_stopped, mut writer_stopped_rx) = oneshot::channel();
@@ -262,6 +303,7 @@ async fn handle_client(stream: TcpStream, relay: Arc<Mutex<Relay>>) -> Result<()
     loop {
         let incoming = tokio::select! {
             _ = &mut writer_stopped_rx => break,
+            _ = rpc_tasks.join_next(), if !rpc_tasks.is_empty() => continue,
             incoming = stream.next() => incoming,
         };
         let Some(incoming) = incoming else {break};
@@ -277,6 +319,30 @@ async fn handle_client(stream: TcpStream, relay: Arc<Mutex<Relay>>) -> Result<()
             if let Some(source_id) = value.get("id").and_then(Value::as_u64).filter(|id| *id > 0 && *id <= 9_007_199_254_740_991) {
                 let page_id = value.get("pageId").and_then(Value::as_str).filter(|page| valid_page(page)).unwrap_or("comparison");
                 let _ = tx.send(sync_message(json!({"type":"heartbeat_ack","pageId":page_id,"sourceId":source_id})));
+            }
+            continue;
+        }
+        if value.get("type").and_then(Value::as_str) == Some("rpc") {
+            let source_id = value.get("id").and_then(Value::as_u64).filter(|id| *id > 0 && *id <= 9_007_199_254_740_991);
+            let method = value.get("method").and_then(Value::as_str).unwrap_or("").to_owned();
+            let params = value.get("params").cloned().unwrap_or_else(|| json!({}));
+            if let Some(source_id) = source_id {
+                if method == "camera.control" {
+                    if control_tx.try_send((source_id, params)).is_err() {
+                        let _ = tx.send(rpc_response(source_id, Err("镜头控制队列已满".into())));
+                    }
+                    continue;
+                }
+                let response = tx.clone();
+                let Ok(permit) = rpc_limit.clone().try_acquire_owned() else {
+                    let _ = tx.send(sync_message(json!({"type":"rpc_result","sourceId":source_id,"error":"请求过多，请稍后重试"})));
+                    continue;
+                };
+                rpc_tasks.spawn(async move {
+                    let _permit = permit;
+                    let result = dispatch_rpc(id, &method, params).await;
+                    let _ = response.send(rpc_response(source_id, result));
+                });
             }
             continue;
         }
@@ -308,6 +374,13 @@ async fn handle_client(stream: TcpStream, relay: Arc<Mutex<Relay>>) -> Result<()
         }
     }
     writer.abort();
+    control_task.abort();
+    let _ = control_task.await;
+    rpc_tasks.abort_all();
+    #[cfg(not(target_os = "ios"))]
+    crate::camera::stop_controls(id).await;
+    #[cfg(not(target_os = "ios"))]
+    resources_task.abort();
     let mut all = relay.lock().await;
     if let Some(room) = all.rooms.get_mut(&room_id) {
         room.peers.remove(&id);

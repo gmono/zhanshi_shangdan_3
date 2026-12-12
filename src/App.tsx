@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { IonApp, IonButton, IonContent, IonIcon, IonPage, IonRouterOutlet, setupIonicReact, useIonRouter, useIonViewWillEnter, useIonViewWillLeave } from '@ionic/react';
 import { IonReactRouter } from '@ionic/react-router';
 import { arrowBackOutline, cameraOutline, mapOutline, settingsOutline } from 'ionicons/icons';
@@ -10,6 +10,7 @@ import { evenSplits, initialState, leftEdgeSplits } from './map/config';
 import { initialCamera } from './map/initialCamera';
 import type { ResourceCatalog } from './map/resourceCatalog';
 import { useSync } from './sync/useSync';
+import { TransportContext } from './sync/TransportContext';
 import { ConnectionPanel } from './components/connection/ConnectionPanel';
 import { CameraReset } from './components/CameraReset';
 import { CameraPage } from './components/CameraPage';
@@ -35,12 +36,13 @@ const controller = role === 'controller';
 type Sync = ReturnType<typeof useSync>;
 export default function App() {
   const sync = useSync(role);
+  const transport = useMemo(() => ({ rpc: sync.rpc, subscribe: sync.subscribe }), [sync.rpc, sync.subscribe]);
   useEffect(() => {
     if (!controller && isTauri()) void invoke('start_sync_relay', { port: 8787 }).catch(() => undefined);
   }, []);
-  return <IonApp className="ion-palette-dark">
+  return <TransportContext.Provider value={transport}><IonApp className="ion-palette-dark">
     {controller ? <IonReactRouter><ControllerRoutes sync={sync} /></IonReactRouter> : <DisplayApp sync={sync} />}
-  </IonApp>;
+  </IonApp></TransportContext.Provider>;
 }
 
 function DisplayApp({ sync }: { sync: Sync }) {
@@ -57,7 +59,7 @@ function DisplayApp({ sync }: { sync: Sync }) {
   const camera = sync.state.page === 'camera';
   const editing = sync.state.page === 'camera-edit';
   return <IonPage className="display-page"><IonContent className="display-content" scrollY={false} scrollX={false}>
-    {editing ? <PhotoPreview host="127.0.0.1" photo={sync.state.photo} /> : camera ? <CameraPage controller={false} host="127.0.0.1" /> : catalog && <MapStage state={sync.state} interactive showErrors={false} onChange={sync.update} catalog={catalog} tileHost="127.0.0.1" />}
+    {editing ? <PhotoPreview photo={sync.state.photo} /> : camera ? <CameraPage controller={false} rpc={sync.rpc} /> : catalog && <MapStage state={sync.state} interactive showErrors={false} onChange={sync.update} catalog={catalog} tileHost="127.0.0.1" />}
     {!camera && !editing && (!catalog || resources.progress?.phase === 'error') && <ResourceStatus message={resources.message} progress={resources.progress} />}
   </IonContent></IonPage>;
 }
@@ -137,7 +139,7 @@ function ControllerRoutes({ sync }: { sync: Sync }) {
     try {
       const pipeline = await import('./photo/photoPipeline');
       const { photoId } = await import('./photo/backgroundLibrary');
-      const original = await pipeline.capturePhoto(sync.connection.ip);
+      const original = await pipeline.capturePhoto(sync.rpc);
       if (epoch !== captureEpoch.current || currentPath.current !== '/camera') return;
       if (!connectionReady.current) throw new Error('大屏连接已断开');
       const session: PhotoSession = { id: photoId(), original, foreground: null, phase: 'processing', error: '' };
@@ -157,7 +159,7 @@ function ControllerRoutes({ sync }: { sync: Sync }) {
         }
       }
     } finally { if (epoch === captureEpoch.current) { captureGuard.current = false; setCapturing(false); } }
-  }, [router, route.search, sync.connection.ip, update]);
+  }, [router, route.search, sync.rpc, update]);
   const pageId = route.pathname === '/' ? 'comparison' : route.pathname === '/camera' ? 'camera' : route.pathname === '/camera-edit' ? 'camera-edit' : catalog?.maps.find(page => route.pathname === `/map/${page.id}`)?.id;
   useLayoutEffect(() => {
     // 转场完成后再跟随最新共享页，避免进出生命周期交错隐藏当前页面。
@@ -197,9 +199,9 @@ function ControllerRoutes({ sync }: { sync: Sync }) {
   return <div className={`controller-shell${showExit ? ' has-tablet-exit' : ''}${showCamera ? ' has-tablet-camera' : ''}`}><IonRouterOutlet ref={outlet}>
     <Route exact path="/" render={() => <MapPage pageId="comparison" state={sync.state} update={sync.update} connected={connected} tileHost={sync.connection.ip} catalog={catalog} resourceMessage={resources.message} progress={resources.progress} />} />
     <Route exact path="/map/:pageId" render={({ match }) => <MapPage key={match.params.pageId} pageId={match.params.pageId} state={sync.state} update={sync.update} connected={connected} tileHost={sync.connection.ip} catalog={catalog} resourceMessage={resources.message} progress={resources.progress} />} />
-    <Route exact path="/settings" render={() => <ConnectionPanel value={sync.connection} onSave={sync.configure} status={sync.status} displays={sync.peers.displays} error={sync.error} homePath={`/${route.search}`} />} />
-    <Route exact path="/camera" render={() => <IonPage className="controller-page"><IonContent className="controller-content" scrollY={false} scrollX={false}><main className="map-frame"><CameraPage controller host={sync.connection.ip} disabled={navigating || !connected || capturing || route.pathname !== '/camera'} capturing={capturing} onCapture={capture} onBack={() => { preparePage('comparison'); router.push(`/${route.search}`, 'back', 'pop'); }} /></main></IonContent></IonPage>} />
-    <Route exact path="/camera-edit" render={() => <IonPage className="controller-page photo-editor-page"><IonContent className="controller-content" scrollY={false} scrollX={false}><Suspense fallback={<div className="photo-display" />}><PhotoEditorPage session={photoSession} shared={sync.state.photo} host={sync.connection.ip} active={route.pathname === '/camera-edit' && sync.state.page === 'camera-edit'} connected={connected} onPublish={publishFinal} onAbandon={abandonPhoto} /></Suspense></IonContent></IonPage>} />
+    <Route exact path="/settings" render={() => <ConnectionPanel value={sync.connection} onSave={sync.configure} status={sync.status} displays={sync.peers.displays} error={sync.error} homePath={`/${route.search}`} rpc={sync.rpc} />} />
+    <Route exact path="/camera" render={() => <IonPage className="controller-page"><IonContent className="controller-content" scrollY={false} scrollX={false}><main className="map-frame"><CameraPage controller rpc={sync.rpc} disabled={navigating || !connected || capturing || route.pathname !== '/camera'} capturing={capturing} onCapture={capture} onBack={() => { preparePage('comparison'); router.push(`/${route.search}`, 'back', 'pop'); }} /></main></IonContent></IonPage>} />
+    <Route exact path="/camera-edit" render={() => <IonPage className="controller-page photo-editor-page"><IonContent className="controller-content" scrollY={false} scrollX={false}><Suspense fallback={<div className="photo-display" />}><PhotoEditorPage session={photoSession} shared={sync.state.photo} rpc={sync.rpc} active={route.pathname === '/camera-edit' && sync.state.page === 'camera-edit'} connected={connected} onPublish={publishFinal} onAbandon={abandonPhoto} /></Suspense></IonContent></IonPage>} />
   </IonRouterOutlet>
     {connected && catalog && resources.progress?.phase !== 'error' && pageId !== 'camera' && pageId !== 'camera-edit' && <CameraReset state={sync.state} pageId={pageId} catalog={catalog} disabled={navigating} onChange={update} />}
     {showExit && <TabletExit disabled={navigating} />}

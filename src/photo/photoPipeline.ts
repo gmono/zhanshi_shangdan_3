@@ -3,21 +3,16 @@ import { PHOTO_WIDTH, PHOTO_HEIGHT, fitImage, photoJpeg } from './photoFormat';
 import { segmentBaiduPhoto } from '../components/connection/baiduCloudConfig';
 
 import type { PhotoPreview } from './preview';
+import { binaryBlob, encodeBlob } from '../sync/binary';
+import type { Rpc } from '../sync/rpcClient';
 export type { PhotoPreview } from './preview';
 export interface PhotoSession { id: string; original: Blob; foreground: Blob | null; phase: 'processing' | 'ready' | 'error'; error: string }
-export async function capturePhoto(host: string): Promise<Blob> {
+export async function capturePhoto(rpc: Rpc): Promise<Blob> {
   requirePhotoController();
-  const abort = new AbortController();
-  const deadline = setTimeout(() => abort.abort(), 10000);
-  try {
-    const response = await fetch(`http://${host}:1422/camera/capture`, { method: 'POST', cache: 'no-store', signal: abort.signal });
-    if (!response.ok) { const error = await response.json().catch(() => ({})); throw new Error(error.message || '拍照失败'); }
-    if (response.headers.get('content-type')?.split(';')[0] !== 'image/jpeg') throw new Error('相机返回的照片格式无效');
-    const photo = await response.blob();
-    if (!photo.size || photo.size > 4 * 1024 * 1024) throw new Error('相机返回的照片过大或不完整');
-    return photo;
-  } catch (reason) { if (abort.signal.aborted) throw new Error('拍照超时，请重试'); throw reason; }
-  finally { clearTimeout(deadline); }
+  const result = await rpc<{ contentType: string; data: string }>('camera.capture', {}, 15000);
+  const photo = binaryBlob(result, 16 * 1024 * 1024);
+  if (photo.type !== 'image/jpeg' || photo.size < 4) throw new Error('相机返回的照片格式无效');
+  return photo;
 }
 export async function extractPerson(session: PhotoSession): Promise<Blob> {
   requirePhotoController();
@@ -40,11 +35,10 @@ export async function composePhoto(original: Blob, foreground: Blob, background:
   context.drawImage(subject, rect.x, rect.y, rect.width, rect.height);
   return photoJpeg(canvas);
 }
-export async function publishPhoto(host: string, photo: Blob, id: string, version: number, signal: AbortSignal): Promise<PhotoPreview> {
+export async function publishPhoto(rpc: Rpc, photo: Blob, id: string, version: number, signal: AbortSignal): Promise<PhotoPreview> {
   requirePhotoController();
   if (photo.type !== 'image/jpeg') throw new Error('预览图格式无效');
-  const response = await fetch(`http://${host}:1422/photo-preview`, { method: 'POST', body: photo, signal, headers: { 'Content-Type': 'image/jpeg', 'X-Photo-Kind': 'final-composite' } });
-  const result = await response.json();
-  if (!response.ok || !/^[a-f0-9]{64}$/.test(result.resourceId)) throw new Error(result.message || '预览同步失败');
+  const result = await rpc<{ resourceId: string }>('photo.publish', { contentType: 'image/jpeg', kind: 'final-composite', data: await encodeBlob(photo) }, 20000, signal);
+  if (!/^[a-f0-9]{64}$/.test(result.resourceId)) throw new Error('预览同步响应无效');
   return { photoId: id, resourceId: result.resourceId, version };
 }

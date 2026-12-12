@@ -1,3 +1,4 @@
+import {connectRpc} from './ws-rpc.mjs';
 // 使用真实 Rust 服务和 libvips，保留两端浏览器缓存验证同尺寸替图。
 import assert from 'node:assert/strict';
 import { spawn, execFileSync } from 'node:child_process';
@@ -13,12 +14,12 @@ assert(['chromium', 'webkit'].includes(engine), '浏览器仅支持 chromium 或
 const binary = process.env.E2E_NATIVE_BINARY;
 assert(binary, '缺少 E2E_NATIVE_BINARY');
 const vips = process.env.VIPS_BIN || 'vips';
-const base = resolve('tmp/image-refresh-check', engine);
+const base = resolve(process.env.EXHIBITION_WORK_DIR||'tmp','image-refresh-check',engine);
 await mkdir(base, { recursive: true });
 const root = await mkdtemp(join(base, 'originals-'));
 const logs = [], errors = [], requests = [];
 const report = { browser: engine, checks: {}, pixels: {}, versions: [] };
-let native, preview, browser;
+let native, preview, browser, connection;
 const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
 const hash = async file => createHash('sha256').update(await readFile(file)).digest('hex');
 function launch(command, args) {
@@ -42,11 +43,13 @@ async function until(check, label, timeout = 45000) {
   throw Error(`${label}超时${detail ? `：${detail}` : ''}\n${logs.slice(-8).join('')}`);
 }
 async function start() {
+  connection?.close(); connection=null;
   native = launch(resolve(binary), [root, vips, '127.0.0.1:1421', '8787']);
   return until(async () => {
     if (native.exitCode !== null) throw Error(`原生服务已退出：${native.exitCode}`);
-    const response = await fetch('http://127.0.0.1:1421/catalog');
-    return response.ok ? response.json() : false;
+    connection ||= await connectRpc('ws://127.0.0.1:8787');
+    const response = await connection.call('resources.snapshot');
+    return response.progress?.phase === 'ready' ? response.catalog : false;
   }, '等待原生目录');
 }
 function colorImage(file, width, height, color) {
@@ -82,19 +85,19 @@ try {
   let comparisonHash = await original(comparison, 800, 440, [220, 30, 30], oldTime);
   let mapHash = await original(map, 1600, 1000, [220, 30, 30], oldTime);
   const before = await start(); report.versions.push(before.locations[0].images[1].version);
-  preview = launch(process.execPath, [resolve('node_modules/vite/bin/vite.js'), 'preview', '--host', '127.0.0.1', '--port', '1440', '--strictPort']);
-  await until(async () => (await fetch('http://127.0.0.1:1440')).ok, '启动浏览器预览');
+  preview = launch(process.execPath, [resolve('node_modules/vite/bin/vite.js'), 'preview', '--host', '127.0.0.1', '--port', '1441', '--strictPort']);
+  await until(async () => (await fetch('http://127.0.0.1:1441')).ok, '启动浏览器预览');
   browser = await (engine === 'webkit' ? webkit : chromium).launch(engine === 'chromium' && process.env.E2E_CHROMIUM_EXECUTABLE ? { executablePath: process.env.E2E_CHROMIUM_EXECUTABLE } : {});
   const display = await browser.newPage({ viewport: { width: 1920, height: 1080 } });
   const ipad = await browser.newPage({ viewport: { width: 1194, height: 834 }, isMobile: true, hasTouch: true });
   const pages = [['display', display], ['ipad', ipad]];
   for (const [name, page] of pages) {
     page.on('pageerror', error => errors.push(`${name}: ${error.message}`));
-    page.on('request', request => { if (request.url().includes('/zoomify/')) requests.push({ name, url: request.url() }); });
+    page.on('websocket', socket => socket.on('framesent', frame => {const value=JSON.parse(String(frame.payload));if(value.type==='rpc'&&value.method==='resources.tile')requests.push({name,url:'http://rpc.local'+value.params.path});}));
   }
   await ipad.addInitScript(() => localStorage.setItem('exhibition-connection-v2', JSON.stringify({ ip: '127.0.0.1' })));
-  await display.goto('http://127.0.0.1:1440/?role=display');
-  await ipad.goto('http://127.0.0.1:1440/?role=controller');
+  await display.goto('http://127.0.0.1:1441/?role=display');
+  await ipad.goto('http://127.0.0.1:1441/?role=controller');
   const colors = async (step, pageId, color) => {
     report.pixels[step] = {};
     for (const [name, page] of pages) {
@@ -137,7 +140,7 @@ try {
 } catch (error) { report.error = String(error.stack || error); throw error; }
 finally {
   if (browser) await browser.close();
-  await stop(native); await stop(preview);
+  connection?.close(); await stop(native); await stop(preview);
   await writeFile(join(base, 'result.json'), JSON.stringify({ ...report, errors, requests }, null, 2));
   await writeFile(join(base, 'server.log'), logs.join(''));
 }

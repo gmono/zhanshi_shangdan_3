@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { mergeStatePatch, parseState, type MapState, type Role } from './protocol.mjs';
 import { initialState } from '../map/config';
+import { RpcClient } from './rpcClient';
 
 export const FIXED_ROOM = 'exhibition-main-room';
 export const FIXED_WS_PORT = 8787;
-export const FIXED_TILE_PORT = 1421;
 const HEARTBEAT_INTERVAL_MS = 5000;
 const HEARTBEAT_TIMEOUT_MS = 15000;
 export interface Connection { ip: string }
@@ -63,6 +63,7 @@ export function useSync(role: Role) {
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const ready = useRef(false);
   const messageId = useRef(0);
+  const rpcClient = useRef(new RpcClient());
   const send = useCallback((ws: WebSocket, message: Record<string, unknown>) => {
     const id = ++messageId.current;
     ws.send(JSON.stringify({ ...message, id }));
@@ -83,6 +84,7 @@ export function useSync(role: Role) {
   }, [sendState]);
 
   useEffect(() => {
+    const rpc = rpcClient.current;
     if (!connection.ip) { ready.current = false; setStatus('等待连接 Windows'); setPeers({ controller: false, controllers: 0, displays: 0 }); return; }
     let stopped = false;
     let retry: ReturnType<typeof setTimeout>;
@@ -111,9 +113,18 @@ export function useSync(role: Role) {
         }, HEARTBEAT_INTERVAL_MS);
       };
       ws.onmessage = event => {
-        if (stopped) return;
+        if (stopped || socket.current !== ws) return;
         let message;
-        try { message = JSON.parse(event.data); } catch { return; }
+        try {
+          message = JSON.parse(event.data);
+          if (!message || typeof message !== 'object' || Array.isArray(message)) throw new Error('无效消息');
+        } catch {
+          setError('Windows 返回的 JSON 消息无效');
+          rpc.disconnect('Windows 返回的 JSON 消息无效');
+          ws.close(4002, 'JSON 消息无效');
+          return;
+        }
+        if (rpc.receive(message)) return;
         if (message.type === 'heartbeat_ack') {
           if (message.sourceId === awaitingHeartbeat) {
             awaitingHeartbeat = undefined;
@@ -156,6 +167,7 @@ export function useSync(role: Role) {
             pending.current = { pageId: latest.current.page, patch: latest.current as unknown as Record<string, unknown>, replace: true };
           }
           ready.current = true;
+          if (!wasReady) rpc.connect((method, params) => send(ws, { type: 'rpc', pageId: latest.current.page, method, params }));
           flushPending();
         }
         if (message.type === 'presence') setPeers({ controller: !!message.controller, controllers: Number(message.controllers) || Number(!!message.controller), displays: Number(message.displays) || 0 });
@@ -163,7 +175,8 @@ export function useSync(role: Role) {
       };
       ws.onerror = () => { if (!stopped) setError('无法连接同步服务，请检查地址与网络'); };
       ws.onclose = event => {
-        if (stopped) return;
+        if (stopped || socket.current !== ws) return;
+        rpc.disconnect('同步连接已断开');
         clearInterval(heartbeat); heartbeat = undefined;
         clearTimeout(heartbeatTimeout); heartbeatTimeout = undefined; awaitingHeartbeat = undefined;
         clearTimeout(timer.current); timer.current = undefined;
@@ -180,7 +193,7 @@ export function useSync(role: Role) {
       };
     };
     const start = setTimeout(connect, 0);
-    return () => { clearTimeout(start); stopped = true; ready.current = false; clearTimeout(retry); clearInterval(heartbeat); clearTimeout(heartbeatTimeout); clearTimeout(timer.current); timer.current = undefined; pending.current = null; inFlight.current = []; socket.current?.close(); };
+    return () => { clearTimeout(start); stopped = true; ready.current = false; rpc.disconnect('同步连接已关闭'); clearTimeout(retry); clearInterval(heartbeat); clearTimeout(heartbeatTimeout); clearTimeout(timer.current); timer.current = undefined; pending.current = null; inFlight.current = []; socket.current?.close(); };
   }, [connection, role, send, flushPending]);
 
   const update = useCallback((patch: StatePatch, pageId?: string, options: UpdateOptions = {}) => {
@@ -233,5 +246,5 @@ export function useSync(role: Role) {
     try { localStorage.setItem('exhibition-connection-v2', JSON.stringify(next)); } catch { /* 存储受限时仍可连接 */ }
     setError(''); setConnection(next);
   };
-  return { state, update, connection, configure, status, peers, error };
+  return { state, update, rpc: rpcClient.current.request, subscribe: rpcClient.current.subscribe, connection, configure, status, peers, error };
 }

@@ -1,12 +1,11 @@
 // 测试代理只记录请求；目录、切片和同步均由生产 Rust 实现提供。
 import {spawn} from 'node:child_process';
-import {createServer,request} from 'node:http';
-import {connect} from 'node:net';
-import {WebSocket} from 'ws';
+import {createServer} from 'node:http';
+import {WebSocket,WebSocketServer} from 'ws';
 import {appendFile,mkdir,writeFile} from 'node:fs/promises';
 import {resolve,dirname} from 'node:path';
 import {createOriginals} from './create-e2e-originals.mjs';
-const dir=resolve(process.env.E2E_REPORT_DIR||'tmp/e2e');await mkdir(dir,{recursive:true});
+const dir=resolve(process.env.E2E_REPORT_DIR||(process.env.EXHIBITION_WORK_DIR ? resolve(process.env.EXHIBITION_WORK_DIR,'e2e') : 'tmp/e2e'));await mkdir(dir,{recursive:true});
 const children=[];const logs=resolve(dir,'http-requests.ndjson');await writeFile(logs,'');
 const host=process.env.E2E_SERVER_IP||'127.0.0.1';
 function launch(command,args,env={}){
@@ -26,23 +25,28 @@ if(process.env.E2E_WINDOWS_APP){
 }else{
   const root=resolve(dir,'originals');await createOriginals(root);
   const binary=process.env.E2E_NATIVE_BINARY;
-  if(binary)launch(resolve(binary),[root,process.env.VIPS_BIN||'vips',`${host}:1431`,'8787']);
-  else launch('cargo',['run','--locked','--manifest-path','tests/native/Cargo.toml','--',root,process.env.VIPS_BIN||'vips',`${host}:1431`,'8787'],{CARGO_TARGET_DIR:resolve('tmp/native-test-target'),CARGO_BUILD_JOBS:'2'});
-  proxy=createServer((req,res)=>{
-    const upstream=request({hostname:host,port:1431,path:req.url,method:req.method,headers:req.headers},reply=>{
-      let bytes=0;res.writeHead(reply.statusCode,reply.headers);reply.on('data',b=>bytes+=b.length);reply.pipe(res);
-      reply.on('end',()=>void appendFile(logs,JSON.stringify({time:new Date().toISOString(),url:req.url,status:reply.statusCode,bytes,userAgent:req.headers['user-agent']})+'\n'));
-    });upstream.on('error',()=>{res.writeHead(503,{'Content-Type':'application/json'});res.end(JSON.stringify({message:'正在准备地图资源'}));});req.pipe(upstream);
-  });
-  proxy.on('upgrade',(req,socket,head)=>{
-    const upstream=connect(1431,host,()=>{
-      upstream.write([req.method+' '+req.url+' HTTP/1.1',...Object.entries(req.headers).map(([name,value])=>name+': '+value),'',''].join('\r\n'));
-      if(head.length)upstream.write(head);
-      socket.pipe(upstream);upstream.pipe(socket);
+  if(binary)launch(resolve(binary),[root,process.env.VIPS_BIN||'vips',`${host}:1431`,'8790']);
+  else launch('cargo',['run','--locked','--manifest-path','tests/native/Cargo.toml','--',root,process.env.VIPS_BIN||'vips',`${host}:1431`,'8790'],{CARGO_TARGET_DIR:resolve('tmp/native-test-target'),CARGO_BUILD_JOBS:'2'});
+  proxy=createServer((_req,res)=>{res.writeHead(404);res.end();});
+  const sockets=new WebSocketServer({server:proxy,maxPayload:24*1024*1024});
+  sockets.on('connection',(client,request)=>{
+    const upstream=new WebSocket(`ws://${host}:8790`);
+    const queued=[], pending=new Map();
+    const audit=(text)=>{const value=JSON.parse(String(text));if(value.type==='rpc'&&value.method==='resources.tile')pending.set(value.id,value.params.path);};
+    client.on('message',(data,isBinary)=>{audit(data);if(upstream.readyState===WebSocket.OPEN)upstream.send(data,{binary:isBinary});else queued.push({data,isBinary});});
+    upstream.on('open',()=>{for(const {data,isBinary} of queued)upstream.send(data,{binary:isBinary});queued.length=0;});
+    upstream.on('message',(data,isBinary)=>{
+      const value=JSON.parse(String(data));
+      if(value.type==='rpc_result'&&pending.has(value.sourceId)){
+        void appendFile(logs,JSON.stringify({time:new Date().toISOString(),url:pending.get(value.sourceId),status:value.error?500:200,bytes:value.result?.data?.length||0,userAgent:request.headers['user-agent']})+'\n');pending.delete(value.sourceId);
+      }
+      if(client.readyState===WebSocket.OPEN)client.send(data,{binary:isBinary});
     });
-    upstream.on('error',()=>socket.destroy());socket.on('error',()=>upstream.destroy());
-    socket.on('close',()=>upstream.destroy());upstream.on('close',()=>socket.destroy());
-  });proxy.listen(1421,host);
+    upstream.on('error',()=>client.close());client.on('error',()=>upstream.terminate());
+    client.on('close',()=>upstream.terminate());upstream.on('close',()=>client.close());
+  });
+  proxy.listen(8787,host);
+
 }
 let closing=false;
 function close(){if(closing)return;closing=true;proxy?.close();for(const child of children)child.kill();setTimeout(()=>process.exit(),1000).unref();}

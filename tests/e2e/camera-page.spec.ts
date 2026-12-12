@@ -1,3 +1,4 @@
+import {handleRpc} from '../helpers/rpc';
 import { test, expect, type Browser } from '@playwright/test';
 
 const host = process.env.E2E_SERVER_IP || '127.0.0.1';
@@ -13,10 +14,9 @@ async function displayPage(browser: Browser) {
 test('主页拍照进入相机页并同步，Windows 只显示画面没有控制层', async ({ page, browser }) => {
   test.setTimeout(120000);
   const sentControls: Array<{ path: string; action: string; speed: number }> = [];
-  await page.route(/http:\/\/.*:1422\/camera\/(focus|zoom)/, async route => {
-    const body = route.request().postDataJSON() as { action: string; speed?: number };
-    sentControls.push({ path: new URL(route.request().url()).pathname, action: body.action, speed: body.speed ?? 0 });
-    await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true }) });
+  await handleRpc(page, 'camera.control', body => {
+    sentControls.push({ path: `/camera/${body.axis}`, action: String(body.action), speed: Number(body.speed) });
+    return {ok:true};
   });
   await page.addInitScript(ip => localStorage.setItem('exhibition-connection-v2', JSON.stringify({ ip })), host);
   const display = await displayPage(browser);
@@ -63,6 +63,8 @@ test('主页拍照进入相机页并同步，Windows 只显示画面没有控制
   await expect(display.page.locator('.camera-hud-top, .camera-hud-dock, .camera-remote')).toHaveCount(0);
   await expect(display.page.locator('.camera-page')).toContainText('相机画面');
 
+  await page.bringToFront();
+  await expect(page.locator('.camera-remote-pad')).toHaveAttribute('aria-disabled', 'false');
   const pad = await page.locator('.camera-remote-pad').boundingBox();
   expect(pad).not.toBeNull();
   const centerX = pad!.x + pad!.width / 2;

@@ -12,6 +12,10 @@ import type { ResourceCatalog, ImageResource } from './resourceCatalog';
 import Projection from 'ol/proj/Projection';
 import { fitZoom, initialCamera, localCamera, relativeCamera } from './initialCamera';
 import 'ol/ol.css';
+import ImageTile from 'ol/ImageTile';
+import TileState from 'ol/TileState';
+import { useTransport } from '../sync/TransportContext';
+import { binaryBlob } from '../sync/binary';
 
 interface Props { state: MapState; interactive: boolean; showErrors?: boolean; onChange: (patch: Partial<MapState>) => void; pageId?: string; active?: boolean; tileHost?: string; catalog?: ResourceCatalog }
 const quiet = () => undefined;
@@ -47,6 +51,8 @@ export const MapStage = memo(function MapStage({ state, interactive, showErrors 
 interface SurfaceProps { resource: ImageResource; tileHost?: string; interactive: boolean; publishing?: boolean; active: boolean; showErrors: boolean; fit: boolean; camera: MapViewState; clipEnd?: number; onChange: (value: MapViewState) => void }
 function MapSurface({ resource, tileHost, interactive, publishing = false, active, showErrors, fit, camera, clipEnd, onChange }: SurfaceProps) {
   const { url, width, height, version } = resource;
+  const transport = useTransport();
+  const rpc = transport?.rpc, subscribe = transport?.subscribe;
   const [remoteX, remoteY] = camera.center;
   const remoteZoom = camera.zoom;
   const remoteSpace = camera.space;
@@ -64,10 +70,28 @@ function MapSurface({ resource, tileHost, interactive, publishing = false, activ
   const [tileError, setTileError] = useState(false);
   latest.current = camera; callback.current = onChange; mayPublish.current = publishing;
   useLayoutEffect(() => {
-    const base = tileHost && mapConfig.image ? `http://${tileHost}:1421${url}` : url;
+    const base = url;
     // Zoomify 会把 {TileGroup}/{z}-{x}-{y}.jpg 直接拼在 base 后面，版本参数必须放在模板末尾。
     const tileUrl = mapConfig.image ? `${base}{TileGroup}/{z}-{x}-{y}.jpg${version ? `?v=${encodeURIComponent(version)}` : ''}` : base;
     const source = mapConfig.image ? new Zoomify({ url: tileUrl, size: [width, height], crossOrigin: 'anonymous' }) : new XYZ({ url: tileUrl, crossOrigin: 'anonymous', attributions: mapConfig.attribution, maxZoom: 19 });
+    const abort = new AbortController();
+    const blobUrls = new Set<string>();
+    const unsubscribe = subscribe?.('transport', value => {
+      if ((value as { connected?: boolean }).connected) source.refresh();
+    });
+    if (mapConfig.image) source.setTileLoadFunction((tile, path) => {
+      if (!rpc) { tile.setState(TileState.ERROR); return; }
+      void rpc<{ contentType: string; data: string }>('resources.tile', { path }, 15000, abort.signal).then(result => {
+        if (abort.signal.aborted) return;
+        const image = (tile as ImageTile).getImage() as HTMLImageElement;
+        const blobUrl = URL.createObjectURL(binaryBlob(result, 2 * 1024 * 1024));
+        blobUrls.add(blobUrl);
+        const release = () => { URL.revokeObjectURL(blobUrl); blobUrls.delete(blobUrl); };
+        image.addEventListener('load', release, { once: true });
+        image.addEventListener('error', release, { once: true });
+        image.src = blobUrl;
+      }).catch(() => { if (!abort.signal.aborted) tile.setState(TileState.ERROR); });
+    });
     setTileError(false);
     const firstCamera = localCamera(latest.current, { width, height }, viewport.current);
     const resolutions = mapConfig.image ? (source as Zoomify).getTileGrid()?.getResolutions() : undefined;
@@ -104,8 +128,8 @@ function MapSurface({ resource, tileHost, interactive, publishing = false, activ
     const schedule = () => { if (running.current && interactive && mayPublish.current && !applying.current && !frame.current) frame.current = requestAnimationFrame(publish); };
     active.on('change:center', schedule); active.on('change:resolution', schedule);
     map.on('moveend', publish);
-    return () => { running.current = false; cancelAnimationFrame(frame.current); frame.current = 0; map.dispose(); mapRef.current = null; view.current = null; };
-  }, [url, width, height, tileHost, interactive, fit, version]);
+    return () => { unsubscribe?.(); abort.abort(); for (const url of blobUrls) URL.revokeObjectURL(url); running.current = false; cancelAnimationFrame(frame.current); frame.current = 0; map.dispose(); mapRef.current = null; view.current = null; };
+  }, [url, width, height, tileHost, interactive, fit, version, rpc, subscribe]);
   useLayoutEffect(() => {
     const map = mapRef.current;
     const targetView = view.current;

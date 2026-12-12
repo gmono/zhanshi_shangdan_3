@@ -4,8 +4,8 @@ import { mkdir, access } from 'node:fs/promises';
 import { resolve, join } from 'node:path';
 import { homedir } from 'node:os';
 const root = resolve('.');
-const cache = resolve('tmp/dotnet-e2e'); await mkdir(cache, { recursive: true });
-const env = { ...process.env, DOTNET_CLI_HOME: join(cache, 'cli'), NUGET_PACKAGES: join(cache, 'packages'), DOTNET_GENERATE_ASPNET_CERTIFICATE: 'false', DOTNET_SKIP_FIRST_TIME_EXPERIENCE: '1', DOTNET_CLI_TELEMETRY_OPTOUT: '1', TMPDIR: cache, TEMP: cache, TMP: cache, E2E_REPORT_DIR: resolve(process.env.E2E_REPORT_DIR || join(cache, 'results')), E2E_DOTNET_ORIGIN: 'http://127.0.0.1:1440' };
+const cache = resolve(process.env.EXHIBITION_WORK_DIR ? join(process.env.EXHIBITION_WORK_DIR, 'dotnet-e2e') : 'tmp/dotnet-e2e'); await mkdir(cache, { recursive: true });
+const env = { ...process.env, DOTNET_CLI_HOME: join(cache, 'cli'), NUGET_PACKAGES: join(cache, 'packages'), DOTNET_GENERATE_ASPNET_CERTIFICATE: 'false', DOTNET_SKIP_FIRST_TIME_EXPERIENCE: '1', DOTNET_CLI_TELEMETRY_OPTOUT: '1', TMPDIR: process.env.E2E_TMP_DIR || cache, TEMP: process.env.E2E_TMP_DIR || cache, TMP: process.env.E2E_TMP_DIR || cache, E2E_REPORT_DIR: resolve(process.env.E2E_REPORT_DIR || join(cache, 'results')), E2E_DOTNET_ORIGIN: 'http://127.0.0.1:1440' };
 const extension = process.platform === 'win32' ? '.exe' : '';
 env.E2E_NATIVE_BINARY = resolve(env.E2E_NATIVE_BINARY || `tmp/native-test-target/debug/exhibition-resource-test-server${extension}`);
 const run = (command, args) => new Promise((accept, reject) => {
@@ -13,7 +13,8 @@ const run = (command, args) => new Promise((accept, reject) => {
   child.once('error', reject); child.once('exit', code => code === 0 ? accept() : reject(Error(`${command} 退出码 ${code}`)));
 });
 if (!process.env.E2E_NATIVE_BINARY) await run('cargo', ['build', '--locked', '--manifest-path', 'tests/native/Cargo.toml', '--target-dir', resolve('tmp/native-test-target')]);
-const frontend = spawn(process.execPath, ['node_modules/vite/bin/vite.js', '--host', '127.0.0.1', '--port', '1440', '--strictPort'], { env, stdio: 'inherit' });
+if (!process.env.E2E_FRONTEND_PREBUILT) await run(process.platform === 'win32' ? 'pnpm.cmd' : 'pnpm', ['build']);
+const frontend = spawn(process.execPath, ['node_modules/vite/bin/vite.js', 'preview', '--host', '127.0.0.1', '--port', '1440', '--strictPort'], { env, stdio: 'inherit' });
 let closed = false;
 const close = () => { if (!closed) { closed = true; frontend.kill(); } };
 process.on('SIGINT', close); process.on('SIGTERM', close);
@@ -33,6 +34,6 @@ try {
   const driver = join(fallback, 'microsoft.playwright/1.55.0');
   try { await access(join(driver, '.playwright/package/cli.js')); env.PLAYWRIGHT_DRIVER_SEARCH_PATH = driver; args.push('-p:PlaywrightPlatform=none'); } catch { }
   args.push(...process.argv.slice(2));
-  await run('dotnet', args);
+  await run(process.env.DOTNET_BIN || 'dotnet', args);
 } catch (error) { console.error(error.message); process.exitCode = 1; }
-finally { close(); }
+finally { close(); process.exit(process.exitCode || 0); }

@@ -1,13 +1,15 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { IonAccordion, IonAccordionGroup, IonButton, IonButtons, IonContent, IonHeader, IonInput, IonItem, IonLabel, IonList, IonModal, IonSelect, IonSelectOption, IonTitle, IonToggle, IonToolbar, useIonViewWillEnter, useIonViewWillLeave } from '@ionic/react';
 import { isIPv4 } from '../../sync/useSync';
-import { cameraRequest, cameraValidation, emptyCamera, normalizeCamera, type CameraConnection, type CameraGrant, type DiscoveredCamera, type SavedCamera } from './cameraConfig';
+import { useTransport } from '../../sync/TransportContext';
+import { cameraRequest, cameraValidation, emptyCamera, normalizeCamera, type CameraConnection, type CameraGrant, type DiscoveredCamera, type Rpc, type SavedCamera } from './cameraConfig';
 
 type Phase = 'loading' | 'ready' | 'testing' | 'passed' | 'saving' | 'saved' | 'error';
 interface Grant { token: string; fingerprint: string; expires: number }
 const messageOf = (reason: unknown) => reason instanceof Error ? reason.message : String(reason);
 
-export function CameraSettings({ host }: { host: string }) {
+export function CameraSettings({ host, rpc }: { host: string; rpc: Rpc }) {
+  const transport = useTransport();
   const [draft, setDraft] = useState<CameraConnection>(emptyCamera);
   const [saved, setSaved] = useState<SavedCamera>();
   const [phase, setPhase] = useState<Phase>('loading');
@@ -41,7 +43,7 @@ export function CameraSettings({ host }: { host: string }) {
     setProfiles([]); setPhase('loading'); setMessage('读取中…');
     if (!isIPv4(host)) { setPhase('error'); setMessage('请先连接 Windows 大屏'); return false; }
     try {
-      const value = await cameraRequest<SavedCamera>(host, 'config', { signal: abort.signal });
+      const value = await cameraRequest<SavedCamera>(rpc, 'config', { signal: abort.signal });
       if (epoch.current !== id || context.current !== host) return;
       if (!value.config || typeof value.config.address !== 'string' || !Number.isSafeInteger(value.revision) || !value.platform) throw new Error('相机服务配置响应无效，请检查两端版本');
       // 服务端不会回传密码；不将 SIP 密码写入 localStorage。
@@ -52,12 +54,16 @@ export function CameraSettings({ host }: { host: string }) {
       if (epoch.current !== id) return;
       setPhase('error'); setMessage(messageOf(reason)); return false;
     }
-  }, [host, invalidate]);
+  }, [host, invalidate, rpc]);
   const dispose = useCallback(() => { invalidate(); discoveryRequest.current?.abort(); }, [invalidate]);
   useEffect(() => {
+    const unsubscribe = transport?.subscribe('transport', value => {
+      if ((value as { connected?: boolean })?.connected) void load();
+      else dispose();
+    });
     void load();
-    return dispose;
-  }, [load, dispose]);
+    return () => { unsubscribe?.(); dispose(); };
+  }, [load, dispose, transport]);
   useIonViewWillEnter(() => { void load(); }, [load]);
   useIonViewWillLeave(() => {
     invalidate(); discoveryRequest.current?.abort(); setDiscovering(false);
@@ -83,7 +89,7 @@ export function CameraSettings({ host }: { host: string }) {
     const abort = new AbortController(); request.current = abort;
     setPhase('testing'); setMessage('连接中…');
     try {
-      const result = await cameraRequest<CameraGrant>(host, 'test-connection', { body: { config: normalizeCamera(current.current), revision: saved.revision }, signal: abort.signal });
+      const result = await cameraRequest<CameraGrant>(rpc, 'test-connection', { body: { config: normalizeCamera(current.current), revision: saved.revision }, signal: abort.signal });
       if (epoch.current !== id || latestFingerprint.current !== tested) return;
       if (!result.testToken || !Number.isFinite(result.expiresInMs) || result.expiresInMs <= 0) throw new Error('相机服务未返回有效测试凭据，不能保存');
       setGrant({ token: result.testToken, fingerprint: tested, expires: Date.now() + result.expiresInMs });
@@ -101,7 +107,7 @@ export function CameraSettings({ host }: { host: string }) {
     const abort = new AbortController(); request.current = abort;
     setPhase('saving'); setMessage('正在保存到 Windows…');
     try {
-      await cameraRequest(host, 'config', { body: { config: normalizeCamera(current.current), testToken: grant.token }, signal: abort.signal });
+      await cameraRequest(rpc, 'config', { body: { config: normalizeCamera(current.current), testToken: grant.token }, signal: abort.signal });
       if (epoch.current !== id) return;
       if (await load()) { setPhase('saved'); setMessage('已保存'); }
     } catch (reason) {
@@ -114,7 +120,7 @@ export function CameraSettings({ host }: { host: string }) {
     const abort = new AbortController(); discoveryRequest.current = abort;
     setDiscovering(true); setSearching(true); setDevices([]); setDiscoveryMessage('');
     try {
-      const result = await cameraRequest<{ devices: DiscoveredCamera[]; message: string }>(host, 'devices', { signal: abort.signal });
+      const result = await cameraRequest<{ devices: DiscoveredCamera[]; message: string }>(rpc, 'devices', { signal: abort.signal });
       if (abort.signal.aborted) return;
       if (!Array.isArray(result.devices)) throw new Error('摄像头目录响应无效');
       setDevices(result.devices); setDiscoveryMessage(result.message);

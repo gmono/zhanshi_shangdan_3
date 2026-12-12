@@ -48,6 +48,10 @@ export function createRelay({ port = 8787, host = '0.0.0.0', heartbeatIntervalMs
         if (Number.isSafeInteger(message.id) && message.id > 0) send(client, { type: 'heartbeat_ack', pageId: room.state?.page || message.pageId || 'comparison', sourceId: message.id });
         return;
       }
+      if (message.type === 'rpc') {
+        if (Number.isSafeInteger(message.id) && message.id > 0) send(client, { type: 'rpc_result', sourceId: message.id, error: '当前调试中继没有 Windows 相机服务' });
+        return;
+      }
       if (!canPublish(role)) return;
       if (message.type !== 'state') return;
       const pageId = message.pageId || message.state?.page || 'comparison';

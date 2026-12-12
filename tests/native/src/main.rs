@@ -40,5 +40,5 @@ async fn main() {
     let address:std::net::SocketAddr=bind.parse().unwrap();
     let handle=std::sync::Arc::new(relay::RelayHandle::default());
     relay::start_on(handle,(address.ip(),args.get(4).map(|v|v.parse().unwrap()).unwrap_or(8787)).into()).await.unwrap();
-    tile_server::run(root.clone(),root.join(".cache"),std::path::PathBuf::from(&args[2]),bind).await.unwrap();
+    tile_server::run(root.clone(),root.join(".cache"),std::path::PathBuf::from(&args[2])).await.unwrap();
 }

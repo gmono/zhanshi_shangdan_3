@@ -57,7 +57,7 @@ try {
   await chartPage.close();
   if (process.argv.includes('--diagrams-only')) process.exitCode = 0;
   else {
-    application = spawn(process.execPath, ['scripts/e2e-server.mjs'], { cwd: root, stdio: ['ignore', 'inherit', 'inherit'], env: { ...process.env, E2E_SERVER_IP: '127.0.0.3', E2E_FRONTEND_PORT: '1451', E2E_REPORT_DIR: 'tmp/manual-capture', E2E_NATIVE_BINARY: resolve(root, 'tmp/native-test-target/debug/exhibition-resource-test-server'), VIPS_BIN: process.env.VIPS_BIN || resolve(root, 'tmp/vips-local/root/usr/bin/vips'), LD_LIBRARY_PATH: process.env.LD_LIBRARY_PATH || resolve(root, 'tmp/vips-local/root/usr/lib/x86_64-linux-gnu') } });
+    application = spawn(process.execPath, ['scripts/e2e-server.mjs'], { cwd: root, stdio: ['ignore', 'inherit', 'inherit'], env: { ...process.env, E2E_SERVER_IP: '127.0.0.3', E2E_FRONTEND_PORT: '1451', E2E_REPORT_DIR: process.env.EXHIBITION_WORK_DIR ? resolve(process.env.EXHIBITION_WORK_DIR, 'manual-capture') : 'tmp/manual-capture', E2E_NATIVE_BINARY: process.env.E2E_NATIVE_BINARY || resolve(root, 'tmp/native-test-target/debug/exhibition-resource-test-server'), VIPS_BIN: process.env.VIPS_BIN || resolve(root, 'tmp/vips-local/root/usr/bin/vips'), LD_LIBRARY_PATH: process.env.LD_LIBRARY_PATH || resolve(root, 'tmp/vips-local/root/usr/lib/x86_64-linux-gnu') } });
     const deadline = Date.now() + 150000;
     while (Date.now() < deadline) { try { if ((await fetch('http://127.0.0.1:1451')).ok) break; } catch {} await new Promise(resolve => setTimeout(resolve, 500)); }
     displaySocket = new WebSocket('ws://127.0.0.3:8787');
@@ -85,29 +85,28 @@ try {
         throw Error('截图未授权调用：' + command);
       } } });
     });
-    await page.route('http://192.168.1.100:1421/**', route => route.continue({ url: route.request().url().replace('192.168.1.100', '127.0.0.3') }));
     const camera = { enabled: true, revision: 1, config: { protocol: 'onvif', address: '192.168.1.50', sipPort: 5060, deviceId: '', channelId: '', password: '', onvifPort: 80, onvifTls: false, servicePath: '/onvif/device_service', username: 'exhibition', profileToken: '' }, hasPassword: true, platform: { id: '34020000002000000001', domain: '3402000000', sipPort: 5060 } };
     const cameraDevices = [
       { protocol: 'onvif', name: '大厅摄像头（操作示意）', address: '192.168.1.50', onvifPort: 80, onvifTls: false, servicePath: '/onvif/device_service', registered: false },
       { protocol: 'onvif', name: '备用摄像头（操作示意）', address: '192.168.1.51', onvifPort: 80, onvifTls: false, servicePath: '/onvif/device_service', registered: false },
     ];
-    await page.route('http://192.168.1.100:1422/camera/**', async route => {
-      const path = new URL(route.request().url()).pathname;
-      if (path.endsWith('/capture')) { const original = await page.evaluate(() => window.manualPerson.original); await route.fulfill({ contentType: 'image/jpeg', body: Buffer.from(original, 'base64') }); return; }
-      if (path.endsWith('/config') && route.request().method() === 'POST') {
-        camera.config = { ...route.request().postDataJSON().config, password: '' }; ++camera.revision;
-      }
-      const value = path.endsWith('/config') ? camera
-        : path.endsWith('/devices') || path.endsWith('/discover') ? { devices: cameraDevices, message: '' }
-        : path.endsWith('/test-connection') ? { testToken: 'manual-camera-token', expiresInMs: 120000, profiles: [{ token: 'main', name: '主码流 · 1920×1080' }, { token: 'sub', name: '子码流 · 640×360' }] }
-        : path.endsWith('/status') ? { enabled: true, connected: true, streaming: true, revision: camera.revision, error: '', capabilities: { zoom: true, focus: true } }
-        : { ok: true };
-      await route.fulfill({ contentType: 'application/json', body: JSON.stringify(value) });
-    });
-    const finals = new Map();
-    await page.route('http://192.168.1.100:1422/photo-preview**', async route => {
-      if (route.request().method() === 'POST') { const id = 'a'.repeat(64); finals.set(id, route.request().postDataBuffer()); await route.fulfill({ contentType: 'application/json', body: JSON.stringify({ resourceId: id }) }); }
-      else await route.fulfill({ contentType: 'image/jpeg', body: finals.get('a'.repeat(64)) || Buffer.alloc(0) });
+    await page.routeWebSocket(/ws:\/\/127\.0\.0\.3:8787/, client => {
+      const server = client.connectToServer();
+      client.onMessage(async data => {
+        const request = JSON.parse(String(data));
+        if (request.type !== 'rpc' || !request.method.startsWith('camera.')) { server.send(data); return; }
+        let result;
+        if (request.method === 'camera.capture') result = { contentType: 'image/jpeg', data: await page.evaluate(() => window.manualPerson.original) };
+        else {
+          if (request.method === 'camera.config.save') { camera.config = { ...request.params.config, password: '' }; ++camera.revision; }
+          result = request.method === 'camera.config.read' || request.method === 'camera.config.save' ? camera
+            : request.method === 'camera.devices' ? { devices: cameraDevices, message: '' }
+            : request.method === 'camera.config.test' ? { testToken: 'manual-camera-token', expiresInMs: 120000, profiles: [{ token: 'main', name: '主码流 · 1920×1080' }, { token: 'sub', name: '子码流 · 640×360' }] }
+            : request.method === 'camera.status' ? { enabled: true, connected: true, streaming: true, revision: camera.revision, error: '', capabilities: { zoom: true, focus: true } }
+            : { ok: true };
+        }
+        client.send(JSON.stringify({ type: 'rpc_result', sourceId: request.id, result }));
+      });
     });
     const metadata = [];
     async function shot(name, selectors, clip) {

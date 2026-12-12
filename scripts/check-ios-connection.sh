@@ -11,11 +11,20 @@ node scripts/e2e-server.mjs > "$report/server.log" 2>&1 &
 server_pid=$!
 observer_pid=''
 trap 'if [[ -n "$observer_pid" ]]; then kill "$observer_pid" 2>/dev/null || true; fi; kill "$server_pid" 2>/dev/null || true' EXIT
-for i in $(seq 1 90); do
-  if curl -fsS http://127.0.0.1:1421/catalog > "$report/catalog.json"; then break; fi
-  sleep 1
-done
-curl -fsS http://127.0.0.1:1421/catalog > "$report/catalog.json"
+node --input-type=module - "$report" <<'NODE'
+import {connectRpc} from './scripts/ws-rpc.mjs';
+import {writeFile} from 'node:fs/promises';
+let connection;
+for(let i=0;i<90;i++){
+  try{
+    connection ||= await connectRpc('ws://127.0.0.1:8787');
+    const value=await connection.call('resources.snapshot');
+    if(value.progress.phase==='ready'){await writeFile(process.argv[2]+'/catalog.json',JSON.stringify(value.catalog));break;}
+  }catch{connection?.close();connection=null;}
+  await new Promise(done=>setTimeout(done,1000));
+}
+connection?.close();
+NODE
 node --input-type=module - "$report" > "$report/state-observer.log" 2>&1 <<'NODE' &
 import { writeFileSync, appendFileSync } from 'node:fs';
 import { WebSocket } from 'ws';

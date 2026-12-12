@@ -11,19 +11,22 @@ describe('iOS 照片处理边界', () => {
   it('Windows 不获取原图、不打开图片库、不抠图、不合成、不发布', async () => {
     role.mockReturnValue('display');
     const blob = new Blob(['photo'], { type: 'image/jpeg' });
-    for (const operation of [() => capturePhoto('127.0.0.1'), () => extractPerson(session), () => composePhoto(blob, blob, null), () => publishPhoto('127.0.0.1', blob, session.id, 1, new AbortController().signal), () => backgroundLibrary.list(), () => backgroundLibrary.remove('id'), () => importBackground(new File(['x'], 'x.png', { type: 'image/png' }))]) await expect(operation()).rejects.toThrow('仅限 iOS');
+    for (const operation of [() => capturePhoto(vi.fn()), () => extractPerson(session), () => composePhoto(blob, blob, null), () => publishPhoto(vi.fn(), blob, session.id, 1, new AbortController().signal), () => backgroundLibrary.list(), () => backgroundLibrary.remove('id'), () => importBackground(new File(['x'], 'x.png', { type: 'image/png' }))]) await expect(operation()).rejects.toThrow('仅限 iOS');
     expect(fetch).not.toHaveBeenCalled(); expect(segment).not.toHaveBeenCalled();
   });
-  it('iOS 控制 Windows 拍照后直接取得 JPEG，不从演示资源取图', async () => {
-    const photo = new Blob(['jpeg'], { type: 'image/jpeg' });
-    vi.mocked(fetch).mockResolvedValue({ ok: true, headers: new Headers({ 'content-type': 'image/jpeg' }), blob: async () => photo } as Response);
-    expect(await capturePhoto('192.168.1.9')).toBe(photo);
-    expect(fetch).toHaveBeenCalledWith('http://192.168.1.9:1422/camera/capture', expect.objectContaining({ method: 'POST', cache: 'no-store', signal: expect.any(AbortSignal) }));
+  it('iOS 通过现有 WebSocket RPC 获取 Windows 拍摄的真实 JPEG', async () => {
+    const photo = new Uint8Array([0xff, 0xd8, 0x11, 0x22, 0xff, 0xd9]);
+    const rpc = vi.fn().mockResolvedValue({ contentType: 'image/jpeg', data: btoa(String.fromCharCode(...photo)) });
+    const result = await capturePhoto(rpc);
+    expect(result.type).toBe('image/jpeg');
+    expect(new Uint8Array(await result.arrayBuffer())).toEqual(photo);
+    expect(rpc).toHaveBeenCalledWith('camera.capture', {}, 15000);
+    expect(fetch).not.toHaveBeenCalled();
     expect(segment).not.toHaveBeenCalled();
   });
   it('拍照失败原样报错，不返回假照片或进入后续 API', async () => {
-    vi.mocked(fetch).mockResolvedValue({ ok: false, json: async () => ({ message: '摄像头未连接' }) } as Response);
-    await expect(capturePhoto('192.168.1.9')).rejects.toThrow('摄像头未连接');
+    const rpc = vi.fn().mockRejectedValue(new Error('摄像头未连接'));
+    await expect(capturePhoto(rpc)).rejects.toThrow('摄像头未连接');
     expect(segment).not.toHaveBeenCalled();
   });
   it('仅明确执行处理时调用原生 API，并绑定拍照 ID', async () => {

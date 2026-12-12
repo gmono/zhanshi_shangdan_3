@@ -17,6 +17,7 @@ class FakeSocket {
   close = vi.fn((code = 1000, reason = '') => { this.readyState = 3; this.onclose?.({ code, reason }); });
   snapshot(state: unknown, revision = 0) { const pageId = state && typeof state === 'object' && 'page' in state && typeof state.page === 'string' ? state.page : 'comparison'; this.onmessage?.({ data: JSON.stringify({ type: 'snapshot', pageId, state, revision }) }); }
   stateAck(sourceId: number, state: unknown, revision: number) { const pageId = state && typeof state === 'object' && 'page' in state && typeof state.page === 'string' ? state.page : 'comparison'; this.onmessage?.({ data: JSON.stringify({ type: 'state_ack', pageId, state, sourceId, revision }) }); }
+  rpcResult(sourceId: number, result: unknown) { this.onmessage?.({ data: JSON.stringify({ type: 'rpc_result', sourceId, result }) }); }
 }
 afterEach(() => { cleanup(); vi.useRealTimers(); vi.unstubAllGlobals(); localStorage.clear(); FakeSocket.instances = []; });
 async function connect(role: 'controller' | 'display') {
@@ -46,6 +47,21 @@ it('直接打开第十张地图时保留路由页面状态', async () => {
   const { result } = await connect('controller');
   expect(result.current.state.page).toBe('map-10');
   window.history.replaceState({}, '', '/');
+});
+it('相机 RPC 复用当前同步 WebSocket 并按请求编号返回结果', async () => {
+  const { result, ws } = await connect('controller');
+  act(() => { ws.onopen?.(); ws.snapshot(initialState); });
+  ws.sent = [];
+  let reply: unknown;
+  await act(async () => {
+    const pending = result.current.rpc<{ ok: boolean }>('camera.control', { axis: 'zoom', action: 'in', speed: 128 });
+    const request = JSON.parse(ws.sent[0]);
+    expect(request).toMatchObject({ type: 'rpc', method: 'camera.control', pageId: 'comparison', params: { axis: 'zoom', action: 'in', speed: 128 } });
+    ws.rpcResult(request.id, { ok: true });
+    reply = await pending;
+  });
+  expect(FakeSocket.instances).toHaveLength(1);
+  expect(reply).toEqual({ ok: true });
 });
 it('同步连接心跳未应答时主动关闭旧连接以便网络恢复后重连', async () => {
   const { result, ws } = await connect('controller');

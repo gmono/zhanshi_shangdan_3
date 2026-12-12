@@ -1,4 +1,4 @@
-mod relay;
+pub mod relay;
 mod baidu_cloud;
 mod baidu_cloud_commands;
 mod printer;
@@ -31,7 +31,7 @@ fn start_tile_server(app:tauri::AppHandle) -> Result<(),String> {
     let vips=std::env::var_os("EXHIBITION_VIPS").map(std::path::PathBuf::from).unwrap_or(vips);
     let cache=root.join(".cache");
     tauri::async_runtime::spawn(async move {
-        if let Err(error)=tile_server::run(root,cache,vips,&format!("0.0.0.0:{}",tile_server::PORT)).await {eprintln!("{error}");}
+        if let Err(error)=tile_server::run(root,cache,vips).await {eprintln!("{error}");}
     });
     Ok(())
 }

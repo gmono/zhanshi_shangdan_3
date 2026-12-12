@@ -59,28 +59,14 @@ export function cameraValidation(draft: CameraConnection, saved?: SavedCamera): 
   return '';
 }
 
-// 不使用较新 WebKit 才有的 AbortSignal.timeout；退出设置、修改草稿与超时均能取消请求。
-export async function cameraRequest<T>(host: string, path: string, options: { body?: unknown; signal?: AbortSignal } = {}): Promise<T> {
-  const controller = new AbortController();
-  const cancel = () => controller.abort();
-  options.signal?.addEventListener('abort', cancel);
-  if (options.signal?.aborted) cancel();
-  const timer = setTimeout(cancel, path === 'test-connection' ? 40000 : path === 'devices' ? 10000 : 5000);
-  try {
-    const response = await fetch(`http://${host}:1422/camera/${path}`, {
-      method: options.body === undefined ? 'GET' : 'POST', signal: controller.signal,
-      ...(options.body === undefined ? {} : { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(options.body) }),
-      cache: 'no-store',
-    });
-    const body = await response.json() as T & { message?: unknown };
-    if (!response.ok) throw new Error(typeof body.message === 'string' ? body.message : `相机服务返回错误 ${response.status}`);
-    return body;
-  } catch (reason) {
-    if (controller.signal.aborted) throw new Error('相机服务连接超时或请求已取消，请检查 Windows 地址及 1422 端口后重试');
-    if (reason instanceof TypeError) throw new Error(`无法连接 Windows 相机服务 ${host}:1422，请检查网络和防火墙`);
-    throw reason;
-  } finally {
-    clearTimeout(timer);
-    options.signal?.removeEventListener('abort', cancel);
-  }
+export type Rpc = <T>(method: string, params?: Record<string, unknown>, timeoutMs?: number, signal?: AbortSignal) => Promise<T>;
+export function cameraRequest<T>(rpc: Rpc, path: string, options: { body?: Record<string, unknown>; signal?: AbortSignal } = {}): Promise<T> {
+  const methods: Record<string, { method: string; timeout: number }> = {
+    config: { method: options.body === undefined ? 'camera.config.read' : 'camera.config.save', timeout: 10000 },
+    devices: { method: 'camera.devices', timeout: 10000 },
+    'test-connection': { method: 'camera.config.test', timeout: 40000 },
+  };
+  const request = methods[path];
+  if (!request) return Promise.reject(new Error('未知的相机请求'));
+  return rpc<T>(request.method, options.body || {}, request.timeout, options.signal);
 }

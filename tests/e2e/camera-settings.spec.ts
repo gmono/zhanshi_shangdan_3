@@ -1,3 +1,4 @@
+import {rpcRoute} from '../helpers/rpc';
 import { expect, test } from '@playwright/test';
 
 test('摄像头配置必须先测试成功再由保存按钮提交', async ({ page }) => {
@@ -5,7 +6,7 @@ test('摄像头配置必须先测试成功再由保存按钮提交', async ({ pa
   let revision = 0;
   let testCalls = 0;
   let saveCalls = 0;
-  await page.route('http://127.0.0.1:1422/camera/config', async route => {
+  await rpcRoute(page, 'camera.config.read', async route => {
     if (route.request().method() === 'GET') {
       await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({
         enabled, revision,
@@ -21,14 +22,30 @@ test('摄像头配置必须先测试成功再由保存按钮提交', async ({ pa
     saveCalls += 1; enabled = true; revision += 1;
     await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true, message: '摄像头配置已保存并启用' }) });
   });
-  await page.route('http://127.0.0.1:1422/camera/test-connection', async route => {
+  await rpcRoute(page, 'camera.config.save', async route => {
+    if (route.request().method() === 'GET') {
+      await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({
+        enabled, revision,
+        config: { address: enabled ? '192.168.1.50' : '', sipPort: 5060, deviceId: '34020000001320000001', channelId: '34020000001320000001', password: '' },
+        hasPassword: enabled,
+        platform: { id: '34020000002000000001', domain: '3402000000', sipPort: 5060 },
+      }) });
+      return;
+    }
+    const body = JSON.parse(route.request().postData() || '{}') as { config?: { address?: string }; testToken?: string };
+    expect(body.config?.address).toBe('192.168.1.50');
+    expect(body.testToken).toBe('camera-test-token');
+    saveCalls += 1; enabled = true; revision += 1;
+    await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true, message: '摄像头配置已保存并启用' }) });
+  });
+  await rpcRoute(page, 'camera.config.test', async route => {
     testCalls += 1;
     const body = JSON.parse(route.request().postData() || '{}') as { config?: { address?: string }; revision?: number };
     expect(body.config?.address).toBe('192.168.1.50');
     expect(body.revision).toBe(0);
     await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true, testToken: 'camera-test-token', expiresInMs: 120000, message: '测试连接成功，尚未保存。' }) });
   });
-  await page.route('http://127.0.0.1:1422/camera/devices', route => route.fulfill({ json: { devices: [{ protocol: 'gb28181', name: '大厅摄像头', address: '192.168.1.50', sipPort: 5060, deviceId: '34020000001320000001', channelId: '34020000001320000001', registered: true }] } }));
+  await rpcRoute(page, 'camera.devices', route => route.fulfill({ json: { devices: [{ protocol: 'gb28181', name: '大厅摄像头', address: '192.168.1.50', sipPort: 5060, deviceId: '34020000001320000001', channelId: '34020000001320000001', registered: true }] } }));
   await page.goto('/?role=controller');
   await page.getByRole('button', { name: '连接 Windows 大屏', exact: true }).click();
   await page.getByRole('textbox', { name: 'Windows 地址', exact: true }).fill('127.0.0.1');
@@ -62,18 +79,25 @@ for (const [width, height] of [[1194, 834], [1024, 768]]) test(`摄像头精简�
   let config = { protocol: 'onvif', address: '', sipPort: 5060, deviceId: '', channelId: '', password: '', onvifPort: 80, onvifTls: false, servicePath: '/onvif/device_service', username: '', profileToken: '' };
   let saves = 0, tests = 0;
   await page.addInitScript(() => localStorage.setItem('exhibition-connection-v2', JSON.stringify({ ip: '127.0.0.1' })));
-  await page.route('http://127.0.0.1:1422/camera/config', async route => {
+  await rpcRoute(page, 'camera.config.read', async route => {
     if (route.request().method() === 'POST') {
       expect(route.request().postDataJSON().testToken).toBe('explicit-camera-grant');
       config = { ...route.request().postDataJSON().config, password: '' }; saves++;
     }
     await route.fulfill({ json: { enabled: saves > 0, revision: saves, config, hasPassword: saves > 0, platform: { id: '34020000002000000001', domain: '3402000000', sipPort: 5060 } } });
   });
-  await page.route('http://127.0.0.1:1422/camera/devices', route => route.fulfill({ json: { devices: [
+  await rpcRoute(page, 'camera.config.save', async route => {
+    if (route.request().method() === 'POST') {
+      expect(route.request().postDataJSON().testToken).toBe('explicit-camera-grant');
+      config = { ...route.request().postDataJSON().config, password: '' }; saves++;
+    }
+    await route.fulfill({ json: { enabled: saves > 0, revision: saves, config, hasPassword: saves > 0, platform: { id: '34020000002000000001', domain: '3402000000', sipPort: 5060 } } });
+  });
+  await rpcRoute(page, 'camera.devices', route => route.fulfill({ json: { devices: [
     { protocol: 'onvif', name: '大厅摄像头', address: '192.168.1.50', onvifPort: 8899, servicePath: '/onvif/hall', onvifTls: false, registered: false },
     { protocol: 'onvif', name: '前门摄像头', address: '192.168.1.51', onvifPort: 80, servicePath: '/onvif/device_service', registered: false },
   ] } }));
-  await page.route('http://127.0.0.1:1422/camera/test-connection', async route => {
+  await rpcRoute(page, 'camera.config.test', async route => {
     const body = route.request().postDataJSON(); tests++;
     expect(body.config).toMatchObject({ protocol: 'onvif', address: '192.168.1.50', onvifPort: 8899, servicePath: '/onvif/hall', username: 'operator', password: 'camera-password' });
     await route.fulfill({ json: { testToken: 'explicit-camera-grant', expiresInMs: 120000, profiles: [{ token: 'main', name: '主码流' }, { token: 'sub', name: '子码流' }] } });

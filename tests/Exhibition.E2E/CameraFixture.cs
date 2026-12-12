@@ -1,6 +1,9 @@
 using System.Diagnostics;
+using System.Collections.Concurrent;
 using System.Net.Http.Json;
 using System.Net.Sockets;
+using System.Net.WebSockets;
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.Playwright;
 using Microsoft.Win32;
@@ -11,7 +14,11 @@ namespace Exhibition.E2E;
 public sealed class CameraFixture : IAsyncLifetime
 {
     public VirtualCamera Device { get; } = new();
-    public HttpClient Api { get; } = new() { BaseAddress = new Uri("http://127.0.0.1:1422"), Timeout = TimeSpan.FromSeconds(45) };
+    private ClientWebSocket? rpcSocket;
+    private readonly SemaphoreSlim rpcLock = new(1, 1);
+    private long requestId;
+    private Task? rpcReader;
+    private readonly ConcurrentDictionary<long, TaskCompletionSource<JsonObject>> rpcPending = new();
     public string Report { get; } = Environment.GetEnvironmentVariable("E2E_REPORT_DIR") ?? throw new Exception("请使用 pnpm test:e2e:dotnet 启动");
     public string Origin { get; } = Environment.GetEnvironmentVariable("E2E_DOTNET_ORIGIN") ?? "http://127.0.0.1:1440";
     public IPlaywright Playwright { get; private set; } = null!;
@@ -29,7 +36,7 @@ public sealed class CameraFixture : IAsyncLifetime
     public async Task InitializeAsync()
     {
         Directory.CreateDirectory(Report);
-        foreach (var port in new[] { 1422, 8787 })
+        foreach (var port in new[] { 8787 })
         {
             var reservation = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, port);
             try { reservation.Start(); } catch (System.Net.Sockets.SocketException) { throw new Exception($"测试端口 {port} 已占用；不连接或修改已有应用"); } finally { reservation.Stop(); }
@@ -53,7 +60,7 @@ public sealed class CameraFixture : IAsyncLifetime
         serviceStart = start;
         await StartService();
         Playwright = await Microsoft.Playwright.Playwright.CreateAsync();
-        Browser = await Playwright.Chromium.LaunchAsync(new BrowserTypeLaunchOptions { ExecutablePath = Environment.GetEnvironmentVariable("E2E_CHROMIUM_EXECUTABLE"), Headless = true });
+        Browser = await Playwright.Chromium.LaunchAsync(new BrowserTypeLaunchOptions { ExecutablePath = Environment.GetEnvironmentVariable("E2E_CHROMIUM_EXECUTABLE"), Headless = true, Args = ["--use-angle=swiftshader", "--enable-unsafe-swiftshader"] });
         if (InstalledApp != null)
         {
             using var client = new HttpClient { Timeout = TimeSpan.FromSeconds(2) };
@@ -121,17 +128,88 @@ public sealed class CameraFixture : IAsyncLifetime
         var suffix = generation++ == 0 ? "" : "-restart-" + generation;
         output.Add(CopyLog(service.StandardOutput, Path.Combine(Report, "rust-stdout" + suffix + ".log")));
         output.Add(CopyLog(service.StandardError, Path.Combine(Report, "rust-stderr" + suffix + ".log")));
-        await Eventually(async () => { if (service.HasExited) throw new Exception("Rust 相机测试服务提前退出，请查看日志"); try { using var response = await Api.GetAsync("/camera/config"); return response.IsSuccessStatusCode; } catch (HttpRequestException) { return false; } }, "真实 Rust 相机服务启动", 30);
+        await Eventually(async () => { if (service.HasExited) throw new Exception("Rust 相机测试服务提前退出，请查看日志"); try { await Rpc("camera.config.read"); return true; } catch (WebSocketException) { return false; } }, "真实 Rust 相机服务启动", 30);
     }
     public async Task RestartService()
     {
         if (service == null) throw new Exception("尚未启动测试服务");
         if (!service.HasExited) { service.Kill(entireProcessTree: true); await service.WaitForExitAsync(); }
+        rpcSocket?.Dispose(); rpcSocket = null;
         await Task.WhenAll(output); output.Clear(); service.Dispose();
         await StartService();
     }
     private static async Task CopyLog(StreamReader source, string destination) { await using var target = new StreamWriter(destination); while (await source.ReadLineAsync() is { } line) { await target.WriteLineAsync(line); await target.FlushAsync(); } }
-    public async Task<JsonObject> Get(string path) => (await Api.GetFromJsonAsync<JsonObject>(path))!;
+    public async Task<JsonObject> Get(string path) => path switch
+    {
+        "/camera/config" => await Rpc("camera.config.read"),
+        "/camera/devices" => await Rpc("camera.devices"),
+        "/camera/status" => await Rpc("camera.status"),
+        _ => throw new Exception("不允许 HTTP 旁路：" + path),
+    };
+    public async Task<JsonObject> Rpc(string method, object? parameters = null)
+    {
+        await rpcLock.WaitAsync();
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(45));
+        long id = 0;
+        try
+        {
+            if (rpcSocket?.State != WebSocketState.Open)
+            {
+                rpcSocket?.Dispose(); rpcSocket = new ClientWebSocket();
+                await rpcSocket.ConnectAsync(new Uri("ws://127.0.0.1:8787"), timeout.Token);
+                rpcReader = ReceiveRpc(rpcSocket);
+                await Send(new { type = "hello", role = "controller", room = "camera-rpc-e2e" });
+            }
+            id = ++requestId;
+            var result = new TaskCompletionSource<JsonObject>(TaskCreationOptions.RunContinuationsAsynchronously);
+            rpcPending[id] = result;
+            await Send(new { type = "rpc", id, method, @params = parameters ?? new { } });
+            return await result.Task.WaitAsync(timeout.Token);
+            async Task Send<T>(T value)
+            {
+                var bytes = JsonSerializer.SerializeToUtf8Bytes(value);
+                await rpcSocket!.SendAsync(new ArraySegment<byte>(bytes), WebSocketMessageType.Text, true, timeout.Token);
+            }
+        }
+        catch (WebSocketException) { rpcSocket?.Dispose(); rpcSocket = null; throw; }
+        catch (OperationCanceledException) { rpcSocket?.Dispose(); rpcSocket = null; throw; }
+        finally { rpcPending.TryRemove(id, out _); rpcLock.Release(); }
+    }
+    private async Task ReceiveRpc(ClientWebSocket socket)
+    {
+        try
+        {
+            var buffer = new byte[64 * 1024]; using var message = new MemoryStream();
+            while (socket.State == WebSocketState.Open)
+            {
+                var frame = await socket.ReceiveAsync(new ArraySegment<byte>(buffer), CancellationToken.None);
+                if (frame.MessageType == WebSocketMessageType.Close) break;
+                await message.WriteAsync(buffer.AsMemory(0, frame.Count));
+                if (message.Length > 24 * 1024 * 1024) throw new Exception("RPC 响应超过 24 MiB");
+                if (!frame.EndOfMessage) continue;
+                using var document = JsonDocument.Parse(message.ToArray()); message.SetLength(0);
+                var value = document.RootElement;
+                if (value.GetProperty("type").GetString() != "rpc_result") continue;
+                if (!rpcPending.TryRemove(value.GetProperty("sourceId").GetInt64(), out var request)) continue;
+                if (value.TryGetProperty("error", out var error)) request.TrySetException(new Exception(error.GetString()));
+                else request.TrySetResult(JsonSerializer.Deserialize<JsonObject>(value.GetProperty("result").GetRawText())!);
+            }
+        }
+        catch (Exception error) when (error is WebSocketException or ObjectDisposedException or IOException) { }
+        finally
+        {
+            if (ReferenceEquals(rpcSocket, socket))
+                foreach (var request in rpcPending.Values) request.TrySetException(new Exception("RPC 同步连接已断开"));
+        }
+    }
+    public static async Task AssertNoSidePorts()
+    {
+        foreach (var port in new[] { 1421, 1422 })
+        {
+            using var client = new TcpClient();
+            await Assert.ThrowsAsync<SocketException>(async () => await client.ConnectAsync("127.0.0.1", port));
+        }
+    }
     public void AssertInstalledDecoder()
     {
         if (InstalledApp == null) return;
@@ -157,7 +235,7 @@ public sealed class CameraFixture : IAsyncLifetime
             if (service != null && !service.HasExited) { service.Kill(entireProcessTree: true); await service.WaitForExitAsync(); }
             await Task.WhenAll(output);
             await File.WriteAllTextAsync(Path.Combine(Report, "protocol-evidence.json"), System.Text.Json.JsonSerializer.Serialize(new { probes = Device.Probes.ToArray(), probeInterfaces = Device.ProbeInterfaces.Distinct().ToArray(), operations = Device.Operations.ToArray() }, new System.Text.Json.JsonSerializerOptions { WriteIndented = true }));
-            await Device.DisposeAsync(); Api.Dispose(); service?.Dispose();
+            rpcSocket?.Dispose(); rpcLock.Dispose(); await Device.DisposeAsync(); service?.Dispose();
         }
         finally { RestoreNativePolicies(); }
     }

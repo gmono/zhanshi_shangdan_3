@@ -1,3 +1,4 @@
+import {connectRpc} from '../../scripts/ws-rpc.mjs';
 import {test,expect} from '@playwright/test';
 import {WebSocket} from 'ws';
 const host=process.env.E2E_SERVER_IP||'127.0.0.1';
@@ -54,7 +55,7 @@ test('iPad 控制端连接原生服务后加载原图目录和瓦片，并切换
     }))).toBeTruthy();
   };
   const errors:string[]=[];page.on('pageerror',e=>errors.push(e.message));
-  const tiles:string[]=[];page.on('response',r=>{if(r.status()===200&&/\/zoomify\/.*\.jpg/.test(r.url()))tiles.push(r.url());});
+  const tiles:string[]=[];page.on('websocket',socket=>socket.on('framesent',frame=>{const value=JSON.parse(String(frame.payload));if(value.type==='rpc'&&value.method==='resources.tile')tiles.push(value.params.path);}));
   await page.goto('/?role=controller');
   await expect(page.getByRole('button',{name:'连接 Windows 大屏'})).toBeVisible();
   expect(tiles).toHaveLength(0);
@@ -64,7 +65,7 @@ test('iPad 控制端连接原生服务后加载原图目录和瓦片，并切换
   await expect(page.getByText(/已连接 \d+ 块大屏/)).toBeVisible();
   await page.locator('.settings-page').getByRole('button',{name:'返回',exact:true}).click();
   await expect(page.locator('.map-stage[data-page="comparison"]')).toBeVisible();
-  await expect.poll(()=>new Set(tiles.map(u=>new URL(u).pathname.split('/')[2])).size).toBeGreaterThanOrEqual(6);
+  await expect.poll(()=>new Set(tiles.map(u=>new URL(u,'ws://rpc.local').pathname.split('/')[2])).size).toBeGreaterThanOrEqual(6);
   await painted('comparison',6);
   const displayPage=await page.context().newPage();
   await displayPage.setViewportSize({width:1920,height:1080});
@@ -97,8 +98,8 @@ test('iPad 控制端连接原生服务后加载原图目录和瓦片，并切换
   await page.screenshot({path:`tmp/e2e/${test.info().project.name}-capsule-landscape.png`});
   await page.setViewportSize(originalViewport);
   await page.screenshot({path:`tmp/e2e/${test.info().project.name}-initial.png`});
-  const catalog=await request.get(`http://${host}:1421/catalog`);expect(catalog.ok()).toBeTruthy();
-  const body=await catalog.json();expect(body.locations[0].images[0].width).toBe(640);expect(body.locations[0].images[1].width).toBe(800);
+  const connection=await connectRpc(`ws://${host}:8787`);
+  const {catalog:body}=await connection.call('resources.snapshot');connection.close();expect(body.locations[0].images[0].width).toBe(640);expect(body.locations[0].images[1].width).toBe(800);
   expect(body.locations.map((place:any)=>place.label)).toEqual(['左屏','中屏','右屏']);
   for(const place of body.locations){expect(place.images[0].url).toContain('place-');expect(place.images[0].url).toContain('-1/');expect(place.images[1].url).toContain('-2/');}
   const observer=new WebSocket(`ws://${host}:8787`);const states:any[]=[];const envelopes:any[]=[];

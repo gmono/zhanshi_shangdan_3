@@ -7,6 +7,7 @@ import { backgroundLibrary, importBackground, type BackgroundImage } from '../..
 import { composePhoto, publishPhoto, type PhotoSession } from '../../photo/photoPipeline';
 import type { PhotoPreview as Preview } from '../../photo/preview';
 import { PhotoPreview } from './PhotoPreview';
+import type { Rpc } from '../../sync/rpcClient';
 
 function useBlobUrl(blob: Blob | null) {
   const [value, setValue] = useState('');
@@ -24,8 +25,8 @@ function BackgroundCard({ image, selected, onSelect, onDelete }: { image: Backgr
     <button className="photo-background-delete" type="button" aria-label={`删除背景：${image.name}`} onClick={onDelete}><IonIcon icon={trashOutline} /></button>
   </div>;
 }
-interface Props { session: PhotoSession | null; shared?: Preview | null; host: string; active: boolean; connected: boolean; onPublish: (photo: Preview) => void; onAbandon: () => void }
-export default function PhotoEditorPage({ session, shared, host, active, connected, onPublish, onAbandon }: Props) {
+interface Props { session: PhotoSession | null; shared?: Preview | null; rpc: Rpc; active: boolean; connected: boolean; onPublish: (photo: Preview) => void; onAbandon: () => void }
+export default function PhotoEditorPage({ session, shared, rpc, active, connected, onPublish, onAbandon }: Props) {
   const owner = !!session && shared?.photoId === session.id;
   const [library, setLibrary] = useState<BackgroundImage[]>([]);
   const [selected, setSelected] = useState('original');
@@ -96,14 +97,14 @@ export default function PhotoEditorPage({ session, shared, host, active, connect
         const blob = await composePhoto(session.original, session.foreground!, background);
         if (abort.signal.aborted || version !== epoch.current) return;
         setRendered({ id: session.id, blob });
-        const published = await publishPhoto(host, blob, session.id, version, abort.signal);
+        const published = await publishPhoto(rpc, blob, session.id, version, abort.signal);
         if (!abort.signal.aborted && version === epoch.current) onPublish(published);
       } catch (reason) {
         if (!abort.signal.aborted && version === epoch.current) setError(reason instanceof Error ? reason.message : String(reason));
       } finally { if (!abort.signal.aborted && version === epoch.current) setSyncing(false); }
     })();
     return () => { abort.abort(); };
-  }, [active, owner, session, selected, library, connected, host, onPublish]);
+  }, [active, owner, session, selected, library, connected, rpc, onPublish]);
 
   async function importFiles(files: File[]) {
     if (!files.length || !owner || importing) return;
@@ -151,7 +152,7 @@ export default function PhotoEditorPage({ session, shared, host, active, connect
         {(error || session.error || !connected) && <p className="photo-editor-error" role="alert">{error || session.error || '大屏连接已断开'}</p>}
         {(printNotice || printJob) && <p className="photo-print-status" role="status">{printNotice || printJob?.message}</p>}
       </footer>
-    </> : <PhotoPreview host={host} photo={shared} />}
+    </> : <PhotoPreview photo={shared} />}
     <IonAlert cssClass="photo-editor-alert" isOpen={printConfirm} header={printJob ? "确认再次打印？" : "打印当前照片？"} message={printJob ? "这会创建新任务并打印一份。请先检查已有任务及出纸，避免重复打印。" : "将向已保存的打印机提交一份横版 8×6 英寸照片。请确认已装入匹配纸张。"} backdropDismiss={false} buttons={[{ text: '取消', role: 'cancel' }, { text: '确认打印', role: 'confirm' }]} onDidDismiss={event => { setPrintConfirm(false); if (event.detail.role === 'confirm') void submitPrint(); }} />
     <IonAlert cssClass="photo-editor-alert" isOpen={confirm} header="放弃本次照片？" message={printJob || submitting ? "放弃后当前编辑不会保留；已发起的打印任务不会取消。" : "放弃后返回拍照，当前编辑内容不会保留。"} backdropDismiss={false} buttons={[{ text: '继续编辑', role: 'cancel' }, { text: '放弃照片', role: 'destructive' }]} onDidDismiss={event => { setConfirm(false); if (event.detail.role === 'destructive') { unblock.current?.(); onAbandon(); } }} />
     <IonAlert cssClass="photo-editor-alert" isOpen={!!deleting} header="删除此背景？" backdropDismiss={false} buttons={[{ text: '取消', role: 'cancel' }, { text: '删除', role: 'destructive' }]} onDidDismiss={event => { const image = deleting; setDeleting(null); if (event.detail.role === 'destructive' && image) void deleteBackground(image); }} />

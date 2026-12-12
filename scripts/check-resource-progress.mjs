@@ -3,32 +3,27 @@ import assert from 'node:assert/strict';
 import {spawn} from 'node:child_process';
 import {mkdir,mkdtemp,readFile,writeFile,rm} from 'node:fs/promises';
 import {resolve,join} from 'node:path';
-import {WebSocket} from 'ws';
+import {connectRpc} from './ws-rpc.mjs';
 import {createOriginals} from './create-e2e-originals.mjs';
-const base=resolve('tmp/resource-progress-check');await mkdir(base,{recursive:true});
+const base=resolve(process.env.EXHIBITION_WORK_DIR||'tmp','resource-progress-check');await mkdir(base,{recursive:true});
 const root=await mkdtemp(join(base,'originals-'));const events=[];let child,exited,socket,current=[];
 const binary=process.env.E2E_NATIVE_BINARY;if(!binary)throw Error('缺少 E2E_NATIVE_BINARY');
 const vips=process.env.VIPS_BIN||'vips';
 const delay=ms=>new Promise(ok=>setTimeout(ok,ms));
 async function connect(){
   for(let i=0;i<600;i++){
-    const ws=new WebSocket('ws://127.0.0.1:1437/events');
-    ws.on('message',b=>{const event=JSON.parse(String(b));events.push(event);current.push(event);});
-    const opened=await new Promise(ok=>{ws.once('open',()=>ok(true));ws.once('error',()=>ok(false));});
-    if(opened){socket=ws;return ws;}ws.terminate();await delay(50);
+    try {
+      socket=await connectRpc('ws://127.0.0.1:8797',{onEvent:(topic,event)=>{if(topic==='resources'){events.push(event);current.push(event);}}});
+      return socket;
+    }catch{await delay(50);}
   }throw Error('生产服务未能建立进度通知连接');
 }
 async function start(processor,source=root){current=[];child=spawn(resolve(binary),[source,processor,'127.0.0.1:1437','8797'],{stdio:'inherit'});exited=new Promise((ok,no)=>{child.once('exit',ok);child.once('error',no);});await connect();}
-async function stop(){socket?.terminate();if(child&&child.exitCode===null&&child.signalCode===null){child.kill();await exited;}}
-function next(test,ws=socket){
-  const existing=current.find(test);if(existing)return Promise.resolve(existing);
-  return new Promise((ok,no)=>{
-    const timeout=setTimeout(()=>{clean();no(Error('未收到预期的服务端进度通知'));},60000);
-    const message=b=>{const event=JSON.parse(String(b));if(test(event)){clean();ok(event);}};
-    const close=()=>{clean();no(Error('通知连接意外关闭'));};
-    function clean(){clearTimeout(timeout);ws.off('message',message);ws.off('close',close);}
-    ws.on('message',message);ws.on('close',close);
-  });
+async function stop(){socket?.close();if(child&&child.exitCode===null&&child.signalCode===null){child.kill();await exited;}}
+async function next(test){
+  const deadline=Date.now()+60000;
+  while(Date.now()<deadline){const found=current.find(test);if(found)return found;await delay(30);}
+  throw Error('未收到预期的服务端进度通知');
 }
 const report={checks:{}};
 try{
@@ -48,6 +43,6 @@ try{
   assert.ok(current.some(e=>e.progress?.phase==='processing'&&e.progress.currentFile));assert.ok(current.some(e=>e.progress?.completed>0&&e.progress.completed<16));report.checks.liveFileAndCountProgress=true;
   assert.equal(ready.catalog.maps.length,10);assert.equal(ready.catalog.locations.length,3);report.checks.catalogPushedWithReady=true;
   for(const event of current)if(event.progress.phase==='ready')assert.ok(event.catalog,'ready不能早于目录');
-  socket.terminate();current=[];await connect();const replay=await next(e=>e.progress?.phase==='ready');assert.deepEqual(replay.catalog,ready.catalog);report.checks.reconnectReceivesCurrentSnapshot=true;
+  socket.close();current=[];await connect();const replay=await next(e=>e.progress?.phase==='ready');assert.deepEqual(replay.catalog,ready.catalog);report.checks.reconnectReceivesCurrentSnapshot=true;
   report.passed=true;
 }finally{await stop();await writeFile(join(base,'result.json'),JSON.stringify(report,null,2));await writeFile(join(base,'events.json'),JSON.stringify(events,null,2));await rm(root,{recursive:true,force:true});}

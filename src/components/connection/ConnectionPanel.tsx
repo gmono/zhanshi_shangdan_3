@@ -3,6 +3,7 @@ import { IonBackButton, IonButton, IonButtons, IonContent, IonHeader, IonIcon, I
 import { radioOutline } from 'ionicons/icons';
 import { invoke, isTauri } from '@tauri-apps/api/core';
 import { CameraSettings } from './CameraSettings';
+import type { Rpc } from './cameraConfig';
 import { BaiduCloudSettings } from './BaiduCloudSettings';
 import { PrinterSettings } from './PrinterSettings';
 import type { Connection, DiscoveredDisplay } from '../../sync/useSync';
@@ -14,9 +15,10 @@ interface Props {
   displays: number;
   error: string;
   homePath: string;
+  rpc: Rpc;
 }
 
-export function ConnectionPanel({ value, onSave, status, displays, error, homePath }: Props) {
+export function ConnectionPanel({ value, onSave, status, displays, error, homePath, rpc }: Props) {
   const [tab, setTab] = useState<'connection' | 'camera' | 'baidu' | 'printer'>('connection');
   const [ip, setIp] = useState(value.ip);
   const [discovering, setDiscovering] = useState(false);
@@ -78,7 +80,7 @@ export function ConnectionPanel({ value, onSave, status, displays, error, homePa
           {error && <p className="connection-error" role="alert">{error}</p>}
           <IonButton expand="block" type="submit" className="save-connection">保存连接</IonButton>
         </form>}
-        {tab === 'camera' && <CameraSettings host={value.ip} />}
+        {tab === 'camera' && <CameraSettings host={value.ip} rpc={rpc} />}
         {tab === 'baidu' && <BaiduCloudSettings />}
         {tab === 'printer' && <PrinterSettings />}
         <IonModal isOpen={discovering} onDidDismiss={closeDiscovery}>

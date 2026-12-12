@@ -13,7 +13,7 @@
   Pop $0
   nsExec::ExecToLog 'netsh advfirewall firewall delete rule name="ExhibitionApp-Local-TCP" program="$INSTDIR\tauronic.exe"'
   Pop $0
-  nsExec::ExecToLog 'netsh advfirewall firewall add rule name="ExhibitionApp-Local-TCP" dir=in action=allow program="$INSTDIR\tauronic.exe" protocol=TCP localport=1421,1422,8787 remoteip=localsubnet profile=private,public'
+  nsExec::ExecToLog 'netsh advfirewall firewall add rule name="ExhibitionApp-Local-TCP" dir=in action=allow program="$INSTDIR\tauronic.exe" protocol=TCP localport=8787 remoteip=localsubnet profile=private,public'
   Pop $0
   StrCmp $0 "0" +4
   DetailPrint "无法创建展厅局域网 TCP 规则：$0"

@@ -13,17 +13,17 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock, RwLock};
 use std::time::Duration;
 
-use axum::{extract::State, http::StatusCode, response::IntoResponse, routing::{get, post}, Json, Router};
+use axum::{body::to_bytes, extract::State, http::StatusCode, response::IntoResponse, Json};
+use base64::{engine::general_purpose::STANDARD, Engine};
 use gb28181_rs::ps;
 use gb28181_rs::sip::{parse_digest_auth, SipMessage, SipMethod, SipStatusCode};
 use md5::{Digest, Md5};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::{TcpListener, UdpSocket};
+use tokio::net::UdpSocket;
 use tokio::process::Command as ProcessCommand;
-use tokio::sync::{broadcast, mpsc};
-use tower_http::cors::CorsLayer;
+use tokio::sync::{broadcast, mpsc, oneshot};
 
 #[path = "camera_settings.rs"]
 mod settings;
@@ -141,7 +141,8 @@ struct CameraFrame { bytes: Vec<u8>, width: u32, height: u32, revision: u64, dec
 pub struct CameraService {
     config: Arc<RwLock<CameraConfig>>,
     root: PathBuf,
-    command: mpsc::Sender<Command>,
+    command: mpsc::Sender<ControlRequest>,
+    control_owners: tokio::sync::Mutex<[Option<u64>; 2]>,
     status: Arc<Mutex<CameraStatus>>,
     latest: Arc<Mutex<Option<CameraFrame>>>,
     sip: Arc<UdpSocket>,
@@ -191,25 +192,105 @@ enum Command {
     StopFocus,
     StopZoom,
 }
+struct ControlRequest {
+    axis: String,
+    action: String,
+    speed: u8,
+    command: Command,
+    response: oneshot::Sender<Result<(), String>>,
+}
 
 pub fn service() -> Option<Arc<CameraService>> { SERVICE.get().cloned() }
+
+pub async fn rpc(owner: u64, method: &str, params: Value) -> Result<Value, String> {
+    if method == "photo.publish" { return final_preview::publish(params); }
+    if method == "photo.read" { return final_preview::read(params); }
+    let service = service().ok_or_else(|| "Windows 相机服务未启动".to_string())?;
+    match method {
+        "camera.status" => Ok(service.status()),
+        "camera.config.read" => rpc_json(settings::read_config(State(service)).await).await,
+        "camera.devices" => rpc_json(settings::discover(State(service)).await).await,
+        "camera.config.test" => rpc_json(settings::test_connection(State(service), Json(serde_json::from_value(params).map_err(|_| "相机测试参数无效")?)).await).await,
+        "camera.config.save" => rpc_json(settings::save_config(State(service), Json(serde_json::from_value(params).map_err(|_| "相机保存参数无效")?)).await).await,
+        "camera.control" => {
+            let axis = params.get("axis").and_then(Value::as_str).ok_or("相机控制轴无效")?;
+            let action = params.get("action").and_then(Value::as_str).ok_or("相机控制动作无效")?;
+            let speed = params.get("speed").and_then(Value::as_u64).map(|value| value.clamp(1, 255) as u8).unwrap_or(64);
+            let index = match axis { "zoom" => 0, "focus" => 1, _ => return Err("相机控制轴无效".into()) };
+            let mut owners = service.control_owners.lock().await;
+            if action != "stop" { owners[index] = Some(owner); }
+            control(service.clone(), axis, action, speed).await?;
+            if action == "stop" { owners[index] = None; }
+            Ok(json!({"ok":true}))
+        }
+        "camera.capture" => {
+            let jpeg = capture_jpeg(&service).await?;
+            Ok(json!({"contentType":"image/jpeg","data":STANDARD.encode(jpeg)}))
+        }
+        _ => Err("未知的 Windows RPC 方法".into()),
+    }
+}
+
+// 断线只停止该连接最后操作的轴，不能停止其他平板随后接管的操作。
+pub async fn stop_controls(owner: u64) {
+    let Some(service) = service() else { return; };
+    let mut owners = service.control_owners.lock().await;
+    for (index, axis) in ["zoom", "focus"].iter().enumerate() {
+        if owners[index] != Some(owner) { continue; }
+        let _ = control(service.clone(), axis, "stop", 64).await;
+        owners[index] = None;
+    }
+}
+
+async fn rpc_json(response: impl IntoResponse) -> Result<Value, String> {
+    let response = response.into_response();
+    let status = response.status();
+    let body = to_bytes(response.into_body(), 8 * 1024 * 1024).await.map_err(|_| "Windows RPC 响应读取失败".to_string())?;
+    let value: Value = serde_json::from_slice(&body).map_err(|_| "Windows RPC 响应格式无效".to_string())?;
+    if status.is_success() { Ok(value) }
+    else { Err(value.get("message").and_then(Value::as_str).unwrap_or("Windows 相机请求失败").to_owned()) }
+}
+
+async fn control(service: Arc<CameraService>, axis: &str, action: &str, speed: u8) -> Result<(), String> {
+    let config = service.config_snapshot();
+    if !config.enabled { return Err("摄像头未连接".into()); }
+    let command = match (axis, action) {
+        ("focus", "near") => Command::Focus { near: true, speed },
+        ("focus", "far") => Command::Focus { near: false, speed },
+        ("focus", "stop") => Command::StopFocus,
+        ("zoom", "in") => Command::Zoom { inside: true, speed },
+        ("zoom", "out") => Command::Zoom { inside: false, speed },
+        ("zoom", "stop") => Command::StopZoom,
+        ("focus", _) => return Err("action 必须是 near、far 或 stop".into()),
+        ("zoom", _) => return Err("action 必须是 in、out 或 stop".into()),
+        _ => return Err("相机控制轴无效".into()),
+    };
+    if config.protocol == "onvif" {
+        if axis == "zoom" && !config.onvif.zoom { return Err("摄像头不支持变倍控制".into()); }
+        if axis == "focus" && !config.onvif.focus { return Err("摄像头不支持焦点控制".into()); }
+    } else if action != "stop" && !service.status.lock().unwrap_or_else(|p| p.into_inner()).registered {
+        return Err("摄像机尚未注册".into());
+    }
+    let (response, result) = oneshot::channel();
+    service.command.send(ControlRequest { axis: axis.into(), action: action.into(), speed, command, response }).await
+        .map_err(|_| "相机控制通道已关闭".to_string())?;
+    result.await.map_err(|_| "相机控制通道已关闭".to_string())?
+}
 
 pub async fn start(root: PathBuf) -> Result<Option<Arc<CameraService>>, String> {
     let mut config = CameraConfig::load(&root)?;
     let sip = Arc::new(UdpSocket::bind(&config.sip_bind).await.map_err(|error| format!("相机 SIP 监听失败 {}：{error}", config.sip_bind))?);
     config.sip_bind = sip.local_addr().map_err(|e| e.to_string())?.to_string();
     let rtp = Arc::new(UdpSocket::bind("0.0.0.0:0").await.map_err(|error| format!("相机 RTP 监听失败：{error}"))?);
-    let listener = TcpListener::bind(&config.control_bind).await.map_err(|error| format!("相机控制端口失败 {}：{error}", config.control_bind))?;
     let settings = settings::Settings::new(config.revision)?;
     let (command, command_rx) = mpsc::channel(16);
     let (nals, _) = broadcast::channel(128);
     let service = Arc::new(CameraService {
-        config: Arc::new(RwLock::new(config)), root, sip, settings, command,
+        config: Arc::new(RwLock::new(config)), root, sip, settings, command, control_owners: tokio::sync::Mutex::new([None, None]),
         status: Arc::new(Mutex::new(CameraStatus::default())), latest: Arc::new(Mutex::new(None)),
     });
     let _ = SERVICE.set(service.clone());
     tokio::spawn(run_platform(service.clone(), rtp, nals.clone(), command_rx));
-    tokio::spawn(run_http(listener, service.clone()));
     tokio::spawn(run_decoder(service.clone(), nals));
     println!("[camera] GB28181 配置服务已启动；只有保存的摄像头才会进入播放");
     Ok(Some(service))
@@ -330,14 +411,14 @@ fn control_xml(channel: &str, sn: u64, ptz: &str) -> String {
     format!("<?xml version=\"1.0\" encoding=\"GB2312\"?>\r\n<Control><CmdType>DeviceControl</CmdType><SN>{sn}</SN><DeviceID>{channel}</DeviceID><PTZCmd>{ptz}</PTZCmd></Control>")
 }
 
-async fn send_ptz(config: &CameraConfig, sip: &UdpSocket, device: SocketAddr, channel: &str, command: Command, sn: u64) {
+async fn send_ptz(config: &CameraConfig, sip: &UdpSocket, device: SocketAddr, channel: &str, command: Command, sn: u64) -> Result<(), String> {
     let call_id = format!("ptz{sn:08}");
     let body = control_xml(channel, sn, &ptz_command(command));
     let request = sip_request(config, "MESSAGE", channel, &call_id, "1 MESSAGE", &body);
-    let _ = sip.send_to(request.as_bytes(), device).await;
+    sip.send_to(request.as_bytes(), device).await.map(|_| ()).map_err(|error| format!("相机控制消息发送失败：{error}"))
 }
 
-async fn run_platform(service: Arc<CameraService>, rtp: Arc<UdpSocket>, nals: broadcast::Sender<Vec<u8>>, mut commands: mpsc::Receiver<Command>) {
+async fn run_platform(service: Arc<CameraService>, rtp: Arc<UdpSocket>, nals: broadcast::Sender<Vec<u8>>, mut commands: mpsc::Receiver<ControlRequest>) {
     let sip = &service.sip;
     let mut revision = service.settings.revision.subscribe();
     let mut config = service.config_snapshot();
@@ -481,64 +562,36 @@ async fn run_platform(service: Arc<CameraService>, rtp: Arc<UdpSocket>, nals: br
                 }
             }
             command = commands.recv() => {
-                let Some(command) = command else { break; };
-                if let Some(peer) = device {
+                let Some(request) = command else { break; };
+                let result = if config.protocol == "onvif" {
+                    onvif::control(&config, &request.axis, &request.action, request.speed).await
+                } else if let Some(peer) = device {
                     sn = sn.wrapping_add(1);
-                    send_ptz(&config, sip, peer, &config.channel_id, command, sn).await;
-                }
+                    send_ptz(&config, sip, peer, &config.channel_id, request.command, sn).await
+                } else {
+                    Err("摄像机尚未注册".into())
+                };
+                let _ = request.response.send(result);
             }
         }
     }
 }
 
-async fn run_http(listener: TcpListener, service: Arc<CameraService>) {
-    let app = Router::new()
-        .route("/camera/status", get(status))
-        .route("/camera/frame", get(frame))
-        .route("/camera/capture", post(capture))
-        .route("/camera/devices", get(settings::discover))
-        .route("/camera/test-connection", post(settings::test_connection))
-        .route("/camera/config", get(settings::read_config).post(settings::save_config))
-        .route("/camera/focus", post(focus))
-        .route("/camera/zoom", post(zoom))
-        .with_state(service)
-        .merge(final_preview::router())
-        .layer(CorsLayer::permissive().expose_headers(tower_http::cors::Any));
-    if let Err(error) = axum::serve(listener, app).await {
-        eprintln!("[camera] 控制服务退出：{error}");
-    }
-}
-
-async fn status(State(service): State<Arc<CameraService>>) -> impl IntoResponse {
-    Json(service.status())
-}
-
-async fn frame(State(service): State<Arc<CameraService>>) -> impl IntoResponse {
-    match service.latest_frame() {
-        Some(frame) => (StatusCode::OK, [("Content-Type", "application/octet-stream"), ("Cache-Control", "no-store")], frame).into_response(),
-        None => (StatusCode::NOT_FOUND, "没有解码帧").into_response(),
-    }
-}
-
 // Windows 相机平台仅截取真实视频帧并返回 JPEG；图片库、云 API 和编辑合成不在此执行。
-async fn capture(State(service): State<Arc<CameraService>>) -> impl IntoResponse {
+async fn capture_jpeg(service: &CameraService) -> Result<Vec<u8>, String> {
     static CAPTURES: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1);
-    let Ok(_permit) = CAPTURES.try_acquire() else {
-        return (StatusCode::TOO_MANY_REQUESTS, Json(json!({"message":"正在拍照，请稍后"}))).into_response();
-    };
+    let _permit = CAPTURES.try_acquire().map_err(|_| "正在拍照，请稍后".to_string())?;
     let config = service.config_snapshot();
     let active = service.status();
     if active["registered"] != true || active["streaming"] != true {
-        return (StatusCode::SERVICE_UNAVAILABLE, Json(json!({"message":"摄像头未连接"}))).into_response();
+        return Err("摄像头未连接".into());
     }
     let source = {
         let latest = service.latest.lock().unwrap_or_else(|error| error.into_inner());
         latest.as_ref().filter(|frame| frame.revision == config.revision && frame.decoded_at.elapsed() < Duration::from_secs(2))
             .map(|frame| (frame.bytes.clone(), frame.width, frame.height))
     };
-    let Some((bytes, width, height)) = source else {
-        return (StatusCode::SERVICE_UNAVAILABLE, Json(json!({"message":"没有可拍摄的实时画面"}))).into_response();
-    };
+    let Some((bytes, width, height)) = source else { return Err("没有可拍摄的实时画面".into()); };
     let result = tokio::time::timeout(Duration::from_secs(8), async {
         let mut child = config.ffmpeg_command()?
             .args(["-hide_banner", "-loglevel", "error", "-f", "rawvideo", "-pixel_format", "yuv420p", "-video_size", &format!("{width}x{height}"), "-i", "pipe:0", "-vf", "scale=in_color_matrix=bt709:out_color_matrix=bt601:in_range=tv:out_range=pc", "-frames:v", "1", "-pix_fmt", "yuvj420p", "-q:v", "2", "-f", "image2pipe", "-vcodec", "mjpeg", "pipe:1"])
@@ -547,57 +600,8 @@ async fn capture(State(service): State<Arc<CameraService>>) -> impl IntoResponse
         child.wait_with_output().await
     }).await;
     match result {
-        Ok(Ok(output)) if output.status.success() && output.stdout.len() <= 4 * 1024 * 1024 && output.stdout.starts_with(&[0xff,0xd8]) && output.stdout.ends_with(&[0xff,0xd9]) =>
-            ([("content-type", "image/jpeg"), ("cache-control", "no-store")], output.stdout).into_response(),
-        _ => (StatusCode::SERVICE_UNAVAILABLE, Json(json!({"message":"相机照片生成失败，请重新拍照"}))).into_response(),
-    }
-}
-
-async fn focus(State(service): State<Arc<CameraService>>, Json(body): Json<Value>) -> impl IntoResponse {
-    let action = body.get("action").and_then(Value::as_str).unwrap_or("");
-    let speed = body.get("speed").and_then(Value::as_u64).map(|value| value.clamp(1, 255) as u8).unwrap_or(64);
-    let command = match action {
-        "near" => Command::Focus { near: true, speed },
-        "far" => Command::Focus { near: false, speed },
-        "stop" => Command::StopFocus,
-        _ => return (StatusCode::BAD_REQUEST, Json(json!({"message":"action 必须是 near、far 或 stop"}))),
-    };
-    let config = service.config_snapshot();
-    if config.protocol == "onvif" { return onvif_control(&config, "focus", action, speed).await; }
-    if action != "stop" && !service.status.lock().unwrap_or_else(|p| p.into_inner()).registered {
-        return (StatusCode::SERVICE_UNAVAILABLE, Json(json!({"message":"摄像机尚未注册"})));
-    }
-    if service.command.send(command).await.is_err() {
-        return (StatusCode::SERVICE_UNAVAILABLE, Json(json!({"message":"相机控制通道已关闭"})));
-    }
-    (StatusCode::OK, Json(json!({"ok":true})))
-}
-
-async fn zoom(State(service): State<Arc<CameraService>>, Json(body): Json<Value>) -> impl IntoResponse {
-    let action = body.get("action").and_then(Value::as_str).unwrap_or("");
-    let speed = body.get("speed").and_then(Value::as_u64).map(|value| value.clamp(1, 255) as u8).unwrap_or(64);
-    let command = match action {
-        "in" => Command::Zoom { inside: true, speed },
-        "out" => Command::Zoom { inside: false, speed },
-        "stop" => Command::StopZoom,
-        _ => return (StatusCode::BAD_REQUEST, Json(json!({"message":"action 必须是 in、out 或 stop"}))),
-    };
-    let config = service.config_snapshot();
-    if config.protocol == "onvif" { return onvif_control(&config, "zoom", action, speed).await; }
-    if action != "stop" && !service.status.lock().unwrap_or_else(|p| p.into_inner()).registered {
-        return (StatusCode::SERVICE_UNAVAILABLE, Json(json!({"message":"摄像机尚未注册"})));
-    }
-    if service.command.send(command).await.is_err() {
-        return (StatusCode::SERVICE_UNAVAILABLE, Json(json!({"message":"相机控制通道已关闭"})));
-    }
-    (StatusCode::OK, Json(json!({"ok":true})))
-}
-
-async fn onvif_control(config: &CameraConfig, axis: &str, action: &str, speed: u8) -> (StatusCode, Json<Value>) {
-    if !config.enabled { return (StatusCode::SERVICE_UNAVAILABLE, Json(json!({"message":"摄像头未连接"}))); }
-    match onvif::control(config, axis, action, speed).await {
-        Ok(()) => (StatusCode::OK, Json(json!({"ok":true}))),
-        Err(error) => (StatusCode::BAD_GATEWAY, Json(json!({"message":error}))),
+        Ok(Ok(output)) if output.status.success() && output.stdout.len() <= 16 * 1024 * 1024 && output.stdout.starts_with(&[0xff,0xd8]) && output.stdout.ends_with(&[0xff,0xd9]) => Ok(output.stdout),
+        _ => Err("相机照片生成失败，请重新拍照".into()),
     }
 }
 
