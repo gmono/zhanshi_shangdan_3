@@ -24,17 +24,23 @@ xcrun simctl list runtimes -j > "$report/runtimes.json"
 project="$root/src-tauri/gen/apple/tauronic.xcodeproj/project.pbxproj"
 cp "$project" "$report/project.pbxproj.original"
 trap 'cp "$report/project.pbxproj.original" "$project"' EXIT
-# 只调整本 CI checkout 的模拟器构建 SDK；正式真机 IPA 在另一任务独立编译。
-node --input-type=module - "$project" <<'NODE'
+# Tauri xcode-script 对模拟器只编译宿主架构。Release archive 默认会编译 arm64 与 x86_64，
+# 所以仅在当前 CI checkout 固定同一架构，正式真机工程与 IPA 不作修改。
+if [[ "$(uname -m)" == arm64 ]]; then architecture=arm64; target=aarch64-sim; else architecture=x86_64; target=x86_64; fi
+node --input-type=module - "$project" "$architecture" <<'NODE'
 import fs from 'node:fs';
 const file = process.argv[2];
 const source = fs.readFileSync(file, 'utf8');
 if (!source.includes('SDKROOT = iphoneos;')) throw Error('未找到真机 SDK 配置，拒绝盲目修改工程');
-fs.writeFileSync(file, source.replaceAll('SDKROOT = iphoneos;', 'SDKROOT = iphonesimulator;'));
+const architecture = process.argv[3];
+if (!['arm64', 'x86_64'].includes(architecture)) throw Error('不支持的模拟器架构');
+if (source.split('ARCHS = "$(ARCHS_STANDARD)";').length !== 3) throw Error('工程架构配置数量不符，拒绝盲目修改');
+fs.writeFileSync(file, source.replaceAll('SDKROOT = iphoneos;', 'SDKROOT = iphonesimulator;')
+  .replaceAll('ARCHS = "$(ARCHS_STANDARD)";', `ARCHS = ${architecture};`));
 NODE
 # Xcode 的无目的端枚举可能只返回通用占位符；直接解析已启动的固定设备，
 # 由 Xcode 等待并验证该设备，而不是根据一次枚举输出判断设备不可用。
-xcodebuild -showBuildSettings -sdk iphonesimulator \
+xcodebuild -showBuildSettings -configuration release -sdk iphonesimulator \
   -destination "platform=iOS Simulator,id=$device" -destination-timeout 60 \
   -workspace "$root/src-tauri/gen/apple/tauronic.xcodeproj/project.xcworkspace" \
   -scheme tauronic_iOS > "$report/build-settings.txt"
@@ -43,6 +49,10 @@ if ! grep -Eq "^[[:space:]]*TARGET_DEVICE_IDENTIFIER = $device$" "$report/build-
   echo 'Xcode 未解析到固定 iPad 模拟器目的端' >&2
   exit 1
 fi
+if ! grep -Eq "^[[:space:]]*ARCHS = $architecture$" "$report/build-settings.txt"; then
+  cat "$report/build-settings.txt"
+  echo '模拟器 Release 架构与 Tauri Rust 静态库架构不一致' >&2
+  exit 1
+fi
 if [[ "${1:-}" == --prepare-only ]]; then exit 0; fi
-if [[ "$(uname -m)" == arm64 ]]; then target=aarch64-sim; else target=x86_64; fi
-pnpm exec tauri ios build --ci --no-sign --target "$target" --verbose 2>&1 | tee "$report/build.log"
+pnpm exec tauri ios build --ci --no-sign --target "$target" --verbose --verbose 2>&1 | tee "$report/build.log"
