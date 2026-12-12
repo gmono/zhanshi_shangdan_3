@@ -45,4 +45,4 @@ if ! grep -Eq "^[[:space:]]*TARGET_DEVICE_IDENTIFIER = $device$" "$report/build-
 fi
 if [[ "${1:-}" == --prepare-only ]]; then exit 0; fi
 if [[ "$(uname -m)" == arm64 ]]; then target=aarch64-sim; else target=x86_64; fi
-pnpm exec tauri ios build --ci --no-sign --target "$target"
+pnpm exec tauri ios build --ci --no-sign --target "$target" --verbose 2>&1 | tee "$report/build.log"

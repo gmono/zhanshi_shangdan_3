@@ -4,6 +4,11 @@ settings:
   autoInstallPeers: true
   excludeLinksFromLockfile: false
 
+patchedDependencies:
+  ol@10.11.0:
+    hash: 841395b82e76146b3385c263f7302a17edca4babb14a1b9d0c7729f4434308f0
+    path: patches/ol@10.11.0.patch
+
 importers:
 
   .:
@@ -34,7 +39,7 @@ importers:
         version: 0.468.0(react@19.2.4)
       ol:
         specifier: ^10.6.1
-        version: 10.11.0
+        version: 10.11.0(patch_hash=841395b82e76146b3385c263f7302a17edca4babb14a1b9d0c7729f4434308f0)
       react:
         specifier: ^19.2.4
         version: 19.2.4
@@ -6254,7 +6259,7 @@ snapshots:
       define-properties: 1.2.1
       es-object-atoms: 1.1.1
 
-  ol@10.11.0:
+  ol@10.11.0(patch_hash=841395b82e76146b3385c263f7302a17edca4babb14a1b9d0c7729f4434308f0):
     dependencies:
       '@types/rbush': 4.0.0
       earcut: 3.2.4

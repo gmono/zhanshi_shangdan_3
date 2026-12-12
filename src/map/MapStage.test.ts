@@ -37,6 +37,14 @@ beforeEach(() => { vi.stubGlobal('ResizeObserver', class { observe() {} disconne
 afterEach(() => { cleanup(); maps.length = 0; vi.unstubAllGlobals(); });
 const state = { ...initialState, page: 'map-1', comparison: false };
 
+it('创建 Zoomify 不能绕过 RPC 发起 HTTP 瓦片探测', () => {
+  const imageSource = vi.spyOn(HTMLImageElement.prototype, 'src', 'set').mockImplementation(() => {});
+  try {
+    render(createElement(MapStage, { state, interactive: true, onChange: vi.fn() }));
+    expect(imageSource.mock.calls.filter(([url]) => url.includes('/zoomify/'))).toEqual([]);
+  } finally { imageSource.mockRestore(); }
+});
+
 it('未完成进场的页面不挂载地图渲染目标', () => {
   const props = { state, interactive: true, onChange: vi.fn(), pageId: 'map-1', active: false };
   render(createElement(MapStage, props));

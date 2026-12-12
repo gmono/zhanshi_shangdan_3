@@ -73,7 +73,8 @@ function MapSurface({ resource, tileHost, interactive, publishing = false, activ
     const base = url;
     // Zoomify 会把 {TileGroup}/{z}-{x}-{y}.jpg 直接拼在 base 后面，版本参数必须放在模板末尾。
     const tileUrl = mapConfig.image ? `${base}{TileGroup}/{z}-{x}-{y}.jpg${version ? `?v=${encodeURIComponent(version)}` : ''}` : base;
-    const source = mapConfig.image ? new Zoomify({ url: tileUrl, size: [width, height], crossOrigin: 'anonymous' }) : new XYZ({ url: tileUrl, crossOrigin: 'anonymous', attributions: mapConfig.attribution, maxZoom: 19 });
+    // Rust 生成固定 256px 瓦片；关闭库内直接使用 Image.src 的非标准 retina 探测。
+    const source = mapConfig.image ? new Zoomify({ url: tileUrl, size: [width, height], crossOrigin: 'anonymous', detectRetina: false }) : new XYZ({ url: tileUrl, crossOrigin: 'anonymous', attributions: mapConfig.attribution, maxZoom: 19 });
     const abort = new AbortController();
     const blobUrls = new Set<string>();
     const unsubscribe = subscribe?.('transport', value => {
