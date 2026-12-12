@@ -209,7 +209,8 @@ pub fn prepare_with_progress(root:&Path,cache:&Path,vips:&Path,report:&dyn Fn(Va
             completed+=1;
             return Ok(value);
         }
-        let pending=cache.join(format!(".{folder}-pending"));
+        // libvips 8.19 起拒绝以点号开头的 imagename；临时输出仍只写缓存目录。
+        let pending=cache.join(format!("{folder}-pending"));
         if pending.exists() {fs::remove_dir_all(&pending).map_err(|e|e.to_string())?;}
         // libvips 按需流式解码和切片，不在 Rust/WebView 中整图展开数十亿像素。
         let mut command = Command::new(vips);
