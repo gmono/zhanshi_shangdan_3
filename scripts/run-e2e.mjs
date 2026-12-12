@@ -13,7 +13,11 @@ const run = (command, args) => new Promise((accept, reject) => {
   child.once('error', reject); child.once('exit', code => code === 0 ? accept() : reject(Error(`${command} 退出码 ${code}`)));
 });
 if (!process.env.E2E_NATIVE_BINARY) await run('cargo', ['build', '--locked', '--manifest-path', 'tests/native/Cargo.toml', '--target-dir', resolve('tmp/native-test-target')]);
-if (!process.env.E2E_FRONTEND_PREBUILT) await run(process.platform === 'win32' ? 'pnpm.cmd' : 'pnpm', ['build']);
+if (!process.env.E2E_FRONTEND_PREBUILT) {
+  // 直接用 Node 执行构建入口，避免 Windows 无 shell 启动 .cmd 时返回 EINVAL。
+  await run(process.execPath, ['node_modules/typescript/bin/tsc']);
+  await run(process.execPath, ['node_modules/vite/bin/vite.js', 'build']);
+}
 const frontend = spawn(process.execPath, ['node_modules/vite/bin/vite.js', 'preview', '--host', '127.0.0.1', '--port', '1440', '--strictPort'], { env, stdio: 'inherit' });
 let closed = false;
 const close = () => { if (!closed) { closed = true; frontend.kill(); } };

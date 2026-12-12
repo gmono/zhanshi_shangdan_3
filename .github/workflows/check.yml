@@ -153,7 +153,7 @@ jobs:
 
   ios-connection:
     name: iPad 连接与真实瓦片加载
-    runs-on: macos-15-intel
+    runs-on: macos-15
     timeout-minutes: 90
     env:
       DEVELOPER_DIR: /Applications/Xcode_16.4.app/Contents/Developer
@@ -182,7 +182,18 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - name: 提前验证固定 iPad 模拟器与工程架构
         run: bash scripts/build-ios-simulator.sh --prepare-only
-      - run: brew install vips xcodegen
+      - name: 准备预编译的图片与测试工程工具
+        timeout-minutes: 10
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: '1'
+          HOMEBREW_NO_INSTALL_CLEANUP: '1'
+        run: |
+          for tool in vips xcodegen; do
+            if ! command -v "$tool" >/dev/null; then
+              brew install --force-bottle "$tool"
+            fi
+            "$tool" --version
+          done
       - name: 编译生产资源与同步服务的测试入口
         run: CARGO_TARGET_DIR="$PWD/tmp/native-test-target" cargo build --manifest-path tests/native/Cargo.toml --locked
       - name: 原图只读、不同尺寸和同名替换回归测试
