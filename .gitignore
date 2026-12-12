@@ -10,7 +10,7 @@ dist-ssr/
 # 本地临时资料和最终成品，不进入源码仓库。
 /tmp/
 /artifacts/
-/out/
+/out
 .playwright-mcp/
 .dbg/
 
